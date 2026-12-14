@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Atlas>
+    <Texture filename="svdrail_ui.tex"/>
+    <Elements>
+        <Element name="button.tex" u1="0.000488281" u2="0.249512" v1="0.421387" v2="0.467285"/>
+        <Element name="button_hover.tex" u1="0.000488281" u2="0.249512" v1="0.373535" v2="0.419434"/>
+        <Element name="panel.tex" u1="0.000488281" u2="0.749512" v1="0.469238" v2="0.999512"/>
+    </Elements>
+    <StraightAlpha>false</StraightAlpha>
+</Atlas>
+

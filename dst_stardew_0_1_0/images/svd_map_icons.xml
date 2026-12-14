@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Atlas>
+    <Texture filename="svd_map_icons.tex"/>
+    <Elements>
+        <Element name="svdrail_track_boost.tex" u1="0.185547" u2="0.275391" v1="0.0214844" v2="0.111328"/>
+        <Element name="svdrail_track_damp.tex" u1="0.283203" u2="0.373047" v1="0.0214844" v2="0.111328"/>
+        <Element name="svdrail_track_default.tex" u1="0.361328" u2="0.451172" v1="0.197266" v2="0.287109"/>
+        <Element name="svdrail_track_ocean.tex" u1="0.380859" u2="0.470703" v1="0.0996094" v2="0.189453"/>
+        <Element name="svdrail_track_reverse.tex" u1="0.458984" u2="0.548828" v1="0.197266" v2="0.287109"/>
+        <Element name="svd_beginner_npc.tex" u1="0.00195313" u2="0.177734" v1="0.822266" v2="0.998047"/>
+        <Element name="svd_farm.tex" u1="0.185547" u2="0.353516" v1="0.646484" v2="0.814453"/>
+        <Element name="svd_farm_basic.tex" u1="0.185547" u2="0.353516" v1="0.470703" v2="0.638672"/>
+        <Element name="svd_meatrack.tex" u1="0.185547" u2="0.353516" v1="0.294922" v2="0.462891"/>
+        <Element name="svd_merchant_builder.tex" u1="0.00195313" u2="0.177734" v1="0.638672" v2="0.814453"/>
+        <Element name="svd_merchant_farmer.tex" u1="0.00195313" u2="0.177734" v1="0.455078" v2="0.630859"/>
+        <Element name="svd_merchant_food.tex" u1="0.00195313" u2="0.177734" v1="0.271484" v2="0.447266"/>
+        <Element name="svd_merchant_forager.tex" u1="0.00195313" u2="0.177734" v1="0.0878906" v2="0.263672"/>
+        <Element name="svd_merchant_materials.tex" u1="0.185547" u2="0.361328" v1="0.822266" v2="0.998047"/>
+        <Element name="svd_merchant_misc.tex" u1="0.369141" u2="0.544922" v1="0.822266" v2="0.998047"/>
+        <Element name="svd_merchant_npc.tex" u1="0.552734" u2="0.728516" v1="0.822266" v2="0.998047"/>
+        <Element name="svd_merchant_special.tex" u1="0.736328" u2="0.912109" v1="0.822266" v2="0.998047"/>
+        <Element name="svd_quest_board.tex" u1="0.185547" u2="0.353516" v1="0.119141" v2="0.287109"/>
+        <Element name="svd_shipping_bin.tex" u1="0.380859" u2="0.548828" v1="0.646484" v2="0.814453"/>
+        <Element name="svd_territory_stone.tex" u1="0.556641" u2="0.724609" v1="0.646484" v2="0.814453"/>
+        <Element name="svdrail_control.tex" u1="0.732422" u2="0.900391" v1="0.646484" v2="0.814453"/>
+        <Element name="svdrail_harvest_altar.tex" u1="0.361328" u2="0.529297" v1="0.470703" v2="0.638672"/>
+        <Element name="svdrail_platform.tex" u1="0.361328" u2="0.529297" v1="0.294922" v2="0.462891"/>
+    </Elements>
+    <StraightAlpha>false</StraightAlpha>
+</Atlas>
+

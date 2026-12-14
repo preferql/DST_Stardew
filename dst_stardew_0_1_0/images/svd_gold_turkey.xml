@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Atlas>
+    <Texture filename="svd_gold_turkey.tex"/>
+    <Elements>
+        <Element name="svd_gold_fuel_slot.tex" u1="0.00195313" u2="0.306641" v1="0.189453" v2="0.494141"/>
+        <Element name="svd_gold_turkey.tex" u1="0.00195313" u2="0.498047" v1="0.501953" v2="0.998047"/>
+    </Elements>
+    <StraightAlpha>false</StraightAlpha>
+</Atlas>
+

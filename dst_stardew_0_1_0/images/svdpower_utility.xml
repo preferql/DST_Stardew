@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Atlas>
+    <Texture filename="svdpower_utility.tex"/>
+    <Elements>
+        <Element name="svdpower_electric_suppressor.tex" u1="0.000976563" u2="0.249023" v1="0.501953" v2="0.998047"/>
+        <Element name="svdpower_gold_suppressor.tex" u1="0.25293" u2="0.500977" v1="0.501953" v2="0.998047"/>
+        <Element name="svdpower_refrigerator.tex" u1="0.504883" u2="0.75293" v1="0.501953" v2="0.998047"/>
+    </Elements>
+    <StraightAlpha>false</StraightAlpha>
+</Atlas>
+

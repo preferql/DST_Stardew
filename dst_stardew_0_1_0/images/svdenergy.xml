@@ -1,0 +1,10 @@
+<Atlas>
+    <Texture filename="svdenergy.tex" />
+    <Elements>
+        <Element name="svdpower_battery.tex" u1="0.000488281" u2="0.124512" v1="0.0229492" v2="0.146973" />
+        <Element name="svdpower_rod.tex" u1="0.126465" u2="0.250488" v1="0.0229492" v2="0.146973" />
+        <Element name="svdpower_solar.tex" u1="0.411621" u2="0.535645" v1="0.371582" v2="0.495605" />
+        <Element name="svdpower_storage.tex" u1="0.411621" u2="0.535645" v1="0.245605" v2="0.369629" />
+    </Elements>
+    <StraightAlpha>false</StraightAlpha>
+</Atlas>

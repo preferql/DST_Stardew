@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Atlas>
+    <Texture filename="svdrail_icons.tex"/>
+    <Elements>
+        <Element name="svdrail_track_boost.tex" u1="0.00195313" u2="0.248047" v1="0.751953" v2="0.998047"/>
+        <Element name="svdrail_track_damp.tex" u1="0.00195313" u2="0.248047" v1="0.498047" v2="0.744141"/>
+        <Element name="svdrail_track_default.tex" u1="0.00195313" u2="0.248047" v1="0.244141" v2="0.490234"/>
+        <Element name="svdrail_track_ocean.tex" u1="0.255859" u2="0.501953" v1="0.751953" v2="0.998047"/>
+        <Element name="svdrail_track_reverse.tex" u1="0.509766" u2="0.755859" v1="0.751953" v2="0.998047"/>
+        <Element name="svdrail_track_tool.tex" u1="0.255859" u2="0.501953" v1="0.498047" v2="0.744141"/>
+        <Element name="svdrail_control.tex" u1="0.255859" u2="0.501953" v1="0.244141" v2="0.490234"/>
+        <Element name="svdrail_harvest_altar.tex" u1="0.509766" u2="0.755859" v1="0.498047" v2="0.744141"/>
+        <Element name="svdrail_platform.tex" u1="0.509766" u2="0.755859" v1="0.244141" v2="0.490234"/>
+    </Elements>
+    <StraightAlpha>false</StraightAlpha>
+</Atlas>
+

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Atlas>
+    <Texture filename="svdpower_icons.tex"/>
+    <Elements>
+        <Element name="svdpower_assembler.tex" u1="0.000976563" u2="0.245117" v1="0.00292969" v2="0.24707"/>
+        <Element name="svdpower_control.tex" u1="0.000976563" u2="0.245117" v1="0.500977" v2="0.74707"/>
+        <Element name="svdpower_cookpot.tex" u1="0.000976563" u2="0.245117" v1="0.250977" v2="0.49707"/>
+        <Element name="svdpower_ice_maker.tex" u1="0.25293" u2="0.499023" v1="0.754883" v2="0.999023"/>
+        <Element name="svdpower_lamp.tex" u1="0.50293" u2="0.749023" v1="0.754883" v2="0.999023"/>
+        <Element name="svdpower_lamp_large.tex" u1="0.50293" u2="0.749023" v1="0.754883" v2="0.999023"/>
+        <Element name="svdpower_logging_altar.tex" u1="0.25293" u2="0.499023" v1="0.504883" v2="0.750977"/>
+        <Element name="svdpower_pole.tex" u1="0.50293" u2="0.749023" v1="0.504883" v2="0.750977"/>
+        <Element name="svdpower_sample_slot.tex" u1="0.75293" u2="0.90332" v1="0.848633" v2="0.999023"/>
+        <Element name="svdpower_steam.tex" u1="0.249023" u2="0.495117" v1="0.254883" v2="0.500977"/>
+        <Element name="svdpower_turkey.tex" u1="0.000976563" u2="0.249023" v1="0.750977" v2="0.999023"/>
+    </Elements>
+    <StraightAlpha>false</StraightAlpha>
+</Atlas>
+

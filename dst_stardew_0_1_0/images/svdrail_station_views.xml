@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Atlas>
+    <Texture filename="svdrail_station_views.tex"/>
+    <Elements>
+        <Element name="svdrail_control_v2.tex" u1="0.000976563" u2="0.249023" v1="0.501953" v2="0.998047"/>
+        <Element name="svdrail_platform_v2.tex" u1="0.25293" u2="0.500977" v1="0.501953" v2="0.998047"/>
+    </Elements>
+    <StraightAlpha>false</StraightAlpha>
+</Atlas>
+

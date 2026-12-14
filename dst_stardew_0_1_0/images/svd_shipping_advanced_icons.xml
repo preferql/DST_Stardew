@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Atlas>
+    <Texture filename="svd_shipping_advanced_icons.tex"/>
+    <Elements>
+        <Element name="svd_shipping_bin_advanced.tex" u1="0.00390625" u2="0.996094" v1="0.00390625" v2="0.996094"/>
+    </Elements>
+    <StraightAlpha>false</StraightAlpha>
+</Atlas>
+

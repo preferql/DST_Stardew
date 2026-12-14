@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Atlas>
+    <Texture filename="svd_territory_icon.tex"/>
+    <Elements>
+        <Element name="svd_territory_torch.tex" u1="0.00390625" u2="0.746094" v1="0.253906" v2="0.996094"/>
+    </Elements>
+    <StraightAlpha>false</StraightAlpha>
+</Atlas>
+
