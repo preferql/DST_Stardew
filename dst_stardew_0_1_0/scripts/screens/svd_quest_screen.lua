@@ -100,15 +100,27 @@ local Board = Class(Screen, function(self, data)
         block(self.root, 0, 250 - index * 100, 1082, 97, shade)
     end
     label(self.root, 0, 282, 38, 530, 47, ANCHOR_MIDDLE, T("任务板"), CREAM)
+    self.rod_progress = label(self.root,244,282,20,324,32,ANCHOR_MIDDLE,"",CREAM)
+    self.farming = label(self.root, -326, 282, 24, 390, 34, ANCHOR_LEFT, "", CREAM)
     self.left = make_sheet(self.root, -263, CREAM)
     self.right = make_sheet(self.root, 263, AMBER)
     self.main = self:Button(T("主线与每日"), -432, -284, 172, function() self:Select(false) end)
     self.season = self:Button(T("季节与支线","Season & Side"), -249, -284, 162, function() self:Select(true) end)
+    self.levels = self:Button(T("种植等级","Farming"), -73, -284, 156, function() self:Select("level") end)
+    self.claim = self:Button(T("领取图纸","Claim plan"), 263, -188, 240, function()
+        if self.show_levels and self.data.farming and self.data.farming.level>=9 and not self.data.iridium_claimed then
+            SendModRPCToServer(MOD_RPC.svdquest.iridium,self.data.id)
+        end
+    end)
     self.close_button = self:Button(T("关闭", "Close"), 478, 282, 112, function() self:Close() end)
-    self.note = label(self.root, 195, -290, 24, 660, 32, ANCHOR_RIGHT, "", CREAM)
+    self.note = label(self.root, 268, -290, 22, 506, 32, ANCHOR_RIGHT, "", CREAM)
     self.main:SetFocusChangeDir(MOVE_RIGHT, self.season)
     self.season:SetFocusChangeDir(MOVE_LEFT, self.main)
     self.season:SetFocusChangeDir(MOVE_UP, self.close_button)
+    self.season:SetFocusChangeDir(MOVE_RIGHT, self.levels)
+    self.levels:SetFocusChangeDir(MOVE_LEFT, self.season)
+    self.claim:SetFocusChangeDir(MOVE_DOWN, self.levels)
+    self.claim:SetFocusChangeDir(MOVE_UP, self.close_button)
     self.close_button:SetFocusChangeDir(MOVE_DOWN, self.season)
     self.default_focus = self.main
 
@@ -133,11 +145,21 @@ function Board:Button(title, x, y, width, on_click)
 end
 
 function Board:Select(seasonal)
-    self.show_season = seasonal
+    self.show_season = seasonal==true
+    self.show_levels = seasonal=="level"
     self:Refresh()
 end
 
 function Board:SetData(data)
+    local farm=data.farming
+    local text=""
+    if farm then
+        local progress=farm.goal and (farm.xp.." / "..farm.goal.." XP") or T("满级","MAX")
+        text=T("种植 ","Farming ").."Lv."..farm.level.."   "..progress
+    end
+    self.farming:SetString(text)
+    self.rod_progress:SetString(data.rod_claimed and T("高级避雷针图纸 · 已领取","Lightning Rod plan claimed")
+        or T("避雷针图纸 · 售出 ","Rod plan · Sold ")..(data.rod_sales or 0).." / 3000")
     self.data = data
     self.quests, self.two_dailies = QuestDisplay.FormatTasks(data)
     self:Refresh()
@@ -147,6 +169,30 @@ function Board:Refresh()
     local quests = self.quests
     self.main:SetText(self.two_dailies and T("每日任务") or T("主线与每日"), true)
     self.left.root:SetPosition(-263, 4)
+    if self.show_levels then
+        local farm=self.data.farming or {level=0,xp=0}
+        local ready=farm.level>=9 and not self.data.iridium_claimed
+        local status=self.data.iridium_claimed and T("已领取","Claimed") or ready and T("可领取","Ready") or T("未达标","Locked")
+        fill_sheet(self.left,{
+            name=T("种植等级","Farming").."  Lv."..farm.level,
+            description=T("收获作物获得经验。达到以下等级后自动学会对应配方。","Earn XP by harvesting crops. These recipes unlock automatically."),
+            progress="Lv.2   "..T("普通洒水器","Sprinkler").."\nLv.5   "..T("酿酒桶","Keg").."\nLv.6   "..T("优质洒水器","Quality Sprinkler"),
+            reward="",tip=farm.goal and T("下一级  ","Next level  ")..farm.xp.." / "..farm.goal.." XP" or T("已满级","Max level")
+        })
+        fill_sheet(self.right,{
+            name=T("铱制洒水器图纸","Iridium Sprinkler Plan"),
+            description=T("种植达到 9 级后，在此领取图纸。每位玩家限领一次，阅读后学会配方。","Reach Farming 9 and claim your plan here. Each player can claim once. Read the plan to learn the recipe."),
+            progress=math.min(farm.xp,6000).." / 6000 XP   "..status,reward="",tip=""
+        })
+        self.claim:Show()
+        self.claim:SetText(ready and T("领取图纸","Claim plan") or status,true)
+        if ready then self.claim:Enable() else self.claim:Disable() end
+        self.levels:SetFocusChangeDir(MOVE_UP,ready and self.claim or self.close_button)
+        self.note:SetString(T("高级避雷针图纸 · 团队售出 ","Rod plan · Team sales ")..self.data.rod_sales.." / 3000")
+        return
+    end
+    self.claim:Hide()
+    self.levels:SetFocusChangeDir(MOVE_UP,self.close_button)
     fill_sheet(self.left, self.show_season and quests[3] or quests[1])
     fill_sheet(self.right, self.show_season and quests[4] or quests[2])
     local action=self.two_dailies and T("右键同时刷新两项日常","Reroll both dailies") or T("右键刷新日常","Reroll daily")

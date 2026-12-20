@@ -2,12 +2,28 @@ local data=require("svdf_data")
 local R=require("svdf_rules")
 local T=require("svd_locale").Text
 local cooking=require("cooking")
+local F=require("svd_farming_rules")
+AddPlayerPostInit(function(inst)
+ if TheWorld.ismastersim then inst:AddComponent("svd_farming") end
+end)
+local quality_zh={"银星","金星","铱星"}
+local quality_en={"Silver ","Gold ","Iridium "}
+AddClassPostConstruct("widgets/itemtile",function(tile)
+ local g=tile.item and tile.item.prefab and tonumber(tile.item.prefab:match("^svdf_[%w_]+_q([123])$"))
+ if not g then return end
+ local badge=tile:AddChild(require("widgets/text")(GLOBAL.NUMBERFONT,22,tostring(g)))
+ badge:SetPosition(-21,-17)
+ badge:SetColour(unpack(({{.84,.92,1,1},{1,.78,.1,1},{.87,.52,1,1}})[g]))
+ badge:SetClickable(false)
+end)
 local function name(id,zh,en)
  STRINGS.NAMES[string.upper(id)]=T(zh,en)
  RegisterInventoryItemAtlas("images/svdf.xml",id..".tex")
 end
 table.insert(PrefabFiles,"svdf")
 table.insert(Assets,Asset("ANIM","anim/svdf.zip"))
+table.insert(Assets,Asset("ANIM","anim/plant_normal.zip"))
+table.insert(Assets,Asset("ANIM","anim/plant_normal_ground.zip"))
 table.insert(Assets,Asset("ATLAS","images/svdf.xml"))
 table.insert(Assets,Asset("IMAGE","images/svdf.tex"))
 AddMinimapAtlas("images/svdf.xml")
@@ -18,6 +34,14 @@ for _,r in ipairs(data.list) do
   if r.kind~="other" then AddIngredientValues({r.id},{[r.kind]=1},r.cook~=nil) end
  end
  if r.seed then
+  for g=1,3 do
+   local id=F.Id(r.id,g)
+   STRINGS.NAMES[string.upper(id)]=T(quality_zh[g]..r.zh,quality_en[g]..r.en)
+   if r.giant then
+    STRINGS.NAMES[string.upper(F.Id(r.id.."_big",g))]=T(quality_zh[g].."巨大"..r.zh,quality_en[g].."Giant "..r.en)
+   end
+   if r.kind~="other" then AddIngredientValues({id},{[r.kind]=1},false) end
+  end
   name(r.seed,r.seedzh,r.seeden)
   STRINGS.NAMES[string.upper(r.id.."_field")]=T(r.zh,r.en)
   STRINGS.NAMES[string.upper(r.id.."_plot")]=T(r.zh,r.en)
@@ -26,8 +50,8 @@ for _,r in ipairs(data.list) do
  if r.out then name(r.out,r.dzh,r.den) end
 end
 name("svdf_keg","酿酒桶","Keg")
-STRINGS.RECIPE_DESC.SVDF_KEG=T("将作物酿成酒或蔬菜汁。","Brew wine, beer and juice.")
-AddRecipe2("svdf_keg",{Ingredient("boards",4),Ingredient("rope",2),Ingredient("goldnugget",2)},TECH.SCIENCE_TWO,{placer="svdf_keg_placer",atlas="images/svdf.xml",image="svdf_keg.tex"},{"COOKING","GARDENING"})
+STRINGS.RECIPE_DESC.SVDF_KEG=T("种植5级或读图解锁。可用建造券","Farming 5, blueprint or voucher.")
+AddRecipe2("svdf_keg",{Ingredient("boards",4),Ingredient("rope",2),Ingredient("goldnugget",2)},TECH.LOST,{always_allow_buffered_placer=true,placer="svdf_keg_placer",atlas="images/svdf.xml",image="svdf_keg.tex"},{"COOKING","GARDENING"})
 AddComponentPostInit("grower",function(g)
  local old=g.PlantItem
  function g:PlantItem(seed,doer)
@@ -60,22 +84,28 @@ AddPrefabPostInit("birdcage",function(i)
  if not TheWorld.ismastersim then return end
  local t=i.components.trader
  local accept,receive=t.test,t.onaccept
+ local function rawcrop(item)
+  local id=F.Base(item.prefab)
+  local r=data.by[id]
+  if r and r.seed and id==r.id then return r end
+ end
  t:SetAcceptTest(function(inst,item,giver,...)
-  local r=data.by[item.prefab]
-  if r and r.seed and item.prefab==r.id then
+  local r=rawcrop(item)
+  if r then
    local bird=i.components.occupiable and i.components.occupiable:GetOccupant()
-   return not r.rare and bird~=nil and not bird:HasTag("bird_mutant_rift") and not bird:HasTag("bird_mutant")
+   return R.can_seed(r) and bird~=nil and not bird:HasTag("bird_mutant_rift") and not bird:HasTag("bird_mutant")
   end
   return accept(inst,item,giver,...)
  end)
  t.onaccept=function(inst,giver,item,...)
-  local r=data.by[item.prefab]
-  if r and r.seed and r.id==item.prefab and not r.rare and not item.components.edible then
+  local r=rawcrop(item)
+  if r and not R.can_seed(r) then return end
+  if r and (item.prefab~=r.id or not item.components.edible) then
    inst.components.lootdropper:SpawnLootPrefab(r.seed)
   else receive(inst,giver,item,...) end
-  if giver and (r and r.seed or Prefabs[item.prefab.."_seeds"]) and TheWorld.components.svd_economy then
+  if giver and r and not r.native and R.can_seed(r) and TheWorld.components.svd_economy then
    TheWorld.components.svd_economy:RecordQuestEvent(giver,"svdf_bird",inst)
-   if r and r.seed and not r.rare and r.id==item.prefab then
+   if r then
     TheWorld.components.svd_economy:RecordQuestEvent(giver,"svdf_trade_seed",inst)
    end
   end

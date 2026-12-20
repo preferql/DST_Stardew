@@ -83,7 +83,20 @@ function Extractor:Update(powered, elapsed)
     self.elapsed = math.min(TUNING.TOTAL_DAY_TIME, self.elapsed + (elapsed or 0))
     if self.elapsed < TUNING.TOTAL_DAY_TIME then return end
     local economy = TheWorld.components.svd_economy
-    if economy:SpendCoins(COST, self.inst._svd_owner_id) then
+    if economy.bridge then
+        if self.awaiting then return end
+        local owner=self.inst._svd_owner_id
+        self.awaiting=true
+        local accepted=economy.bridge:pay(owner,COST,function(paid)
+            self.awaiting=nil
+            if not paid or not self.inst:IsValid() or not self.started or self.inst._svd_owner_id~=owner then return false end
+            self.elapsed=0
+            self.pending=BATCH
+            self:Deliver()
+            return true
+        end)
+        if not accepted then self.awaiting=nil end
+    elseif economy:SpendCoins(COST, self.inst._svd_owner_id) then
         self.elapsed = 0
         self.pending = BATCH
         self:Deliver()

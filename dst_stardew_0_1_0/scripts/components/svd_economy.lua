@@ -125,10 +125,13 @@ local Economy = Class(function(self, inst)
     self.quest_accounts = {}
     self.pending_quest_items = {}
     self.merchant_builders = {}
+    self.rod_claims = {}
+    self.iridium_claims = {}
     self.quests = new_quests(0, season_of(inst))
     self.inst:WatchWorldState("cycles", function(_, cycles)
         if TheWorld.ismastersim then
             self:SettleSales()
+            if self.bridge then return end
             self:FinishPeacefulDay()
             self:ReportIncome()
             self.market_day = math.max(0, cycles or self.market_day + 1)
@@ -138,7 +141,7 @@ local Economy = Class(function(self, inst)
         end
     end)
     self.inst:WatchWorldState("season", function(_, season)
-        if TheWorld.ismastersim then self:RefreshSeasonal(season) end
+        if TheWorld.ismastersim and not self.bridge then self:RefreshSeasonal(season) end
     end)
 end)
 
@@ -234,7 +237,7 @@ function Economy:RerollQuest(kind, actor)
     local state = self:GetQuestState(actor)
     if state == nil then return false end
     local free = state.free_daily_day ~= self.market_day
-    if not free and not self:SpendCoins(Economy.REROLL_COSTS.daily, actor) then return false end
+    if not free and not self:SpendCoins(Economy.REROLL_COSTS.daily, actor) then return false, "coins" end
     state.free_daily_day = self.market_day
     local quests = state.quests
     quests[2] = draw_daily(self.market_day, quests[2].id,nil,self.personal_coins_enabled and account_id(actor) or nil)
@@ -382,7 +385,10 @@ function Economy:AdvanceQuest(state, slot, quest, entry, count, board, recipient
                 end
             end
         end
-        if slot == 4 then Guide.Sync(state,season_of(self.inst)) end
+        if slot == 4 then
+            if quest.step==4 then state.keg_voucher_given=true end
+            Guide.Sync(state,season_of(self.inst))
+        end
         if slot == 1 and quest.kind == "main" then
             state.quest_index = Mainline.Next(state.quest_index)
             state.quests[1] = state.quest_index <= Mainline.tutorial_count
@@ -406,7 +412,7 @@ function Economy:AdvanceQuest(state, slot, quest, entry, count, board, recipient
             self:SyncShippingQuest(state, board, recipient)
             if state.quests[1].id == "main_5" and type(recipient) == "table"
                 and recipient.components ~= nil and recipient.components.talker ~= nil then
-                recipient.components.talker:Say(Mainline.merchant_blueprint_tip)
+                require("svd_notice").Send(recipient, "merchant_tip")
             end
         end
     end
@@ -424,13 +430,13 @@ end
 local function target_position(target)
     if target == nil or not target:IsValid() then return nil end
     local x, _, z = target.Transform:GetWorldPosition()
-    return { x = x, z = z }
+    return { x = x, z = z, shard = target.svd_shard }
 end
 
 local function matches_position(saved, target)
     local current = target_position(target)
     return saved ~= nil and current ~= nil
-        and (saved.x-current.x)^2 + (saved.z-current.z)^2 < .01
+        and saved.shard == current.shard and (saved.x-current.x)^2 + (saved.z-current.z)^2 < .01
 end
 
 local function try_main_event(self, state, actor, event, target)
@@ -513,6 +519,51 @@ function Economy:RecordQuestEvent(actor, event, target)
         end
     end
     return matched
+end
+
+-- These account milestones run independently of main quest #19. Delivery at
+-- the board also covers old saves and offline sellers, without spawning at (0,0,0).
+-- Team and personal wallets record disjoint sales. Sum both even across mode changes.
+function Economy:RodSales()
+    local total=self.shipping_coins or 0
+    for _,state in pairs(self.quest_accounts) do
+        total=total+(state.shipping_coins or 0)
+        if total>=3000 then break end
+    end
+    return math.min(3000,total)
+end
+
+local function award_once(viewer,ledger,id,prefab)
+    if not id or ledger[id] then return false end
+    local item=SpawnPrefab(prefab)
+    if not item then return false end
+    ledger[id]=true
+    local pos=viewer:GetPosition()
+    if not viewer.components.inventory:GiveItem(item,nil,pos) and item:IsValid() and not item.components.inventoryitem:GetGrandOwner() then
+        item.Transform:SetPosition(pos:Get())
+    end
+    require("svd_notice").Send(viewer, "plan", prefab)
+    return true
+end
+
+function Economy:ClaimIridium(viewer)
+    if not TheWorld.ismastersim or not viewer or not viewer.components.inventory or viewer:HasTag("playerghost") then return false end
+    local skill=viewer.components.svd_farming
+    if not skill or skill:Snapshot().level<9 then return false end
+    return award_once(viewer,self.iridium_claims,account_id(viewer),"svd_sprinkler3_sketch")
+end
+
+function Economy:ClaimFarmMilestones(viewer)
+    if not TheWorld.ismastersim or not viewer or not viewer.components.inventory or not account_id(viewer) then return end
+    local state=self:GetQuestState(viewer)
+    if not state then return end
+    local side=state.quests[4]
+    if side and side.step==5 and not side.claimed then
+        award_once(viewer,state,"keg_voucher_given","svd_keg_voucher")
+    end
+    if self:RodSales()>=3000 then
+        award_once(viewer,self.rod_claims,account_id(viewer),"svd_rod_sketch")
+    end
 end
 
 function Economy:SyncShippingQuest(state, target, actor)
@@ -643,7 +694,7 @@ function Economy:ReportIncome()
     for _,p in ipairs(AllPlayers or {}) do
         local s=self:GetQuestState(p)
         if s and p.components.talker and (s.sale_income or s.quest_income) then
-            p.components.talker:Say(string.format(T("收购 +%d   任务 +%d\n结转 %.3f 金","Sales +%d   Quests +%d\nCredit %.3f"),s.sale_income or 0,s.quest_income or 0,s.credit or 0),5)
+            require("svd_notice").Send(p, "income", require("json").encode({s.sale_income or 0,s.quest_income or 0,s.credit or 0}))
             if s~=self then reset(s) end
         end
     end
@@ -754,11 +805,19 @@ end
 local function sell_shipping_bin(economy, bin, immediate)
     if bin == nil or not bin:IsValid() or bin.components.container == nil then return end
     local container, owner = bin.components.container, bin._svd_owner_id
+    if economy.bridge and not container:IsEmpty() then
+        if economy.personal_coins_enabled and not account_id(owner) then return end
+        if not economy.bridge:available() or not economy:GetQuestState(owner) then
+            if not immediate then economy.bridge.dawn=true end
+            return
+        end
+    end
     local pipeline, total = false, 0
     for key, group in pairs(shipping_groups(economy, container)) do
         local coins,fraction = quote_sale(economy, group.prefab, group.count, group.tag_item, owner)
         if coins ~= nil then
-            if immediate then coins=credit(economy:GetQuestState(owner),coins,fraction)
+            if economy.bridge then coins=coins+fraction
+            elseif immediate then coins=credit(economy:GetQuestState(owner),coins,fraction)
             else
                 local _,paid=economy:SubmitSale(group.prefab,group.count,group.tag_item,owner)
                 coins=paid
@@ -787,6 +846,11 @@ function Economy:SellShippingBinNow(bin)
     if not TheWorld.ismastersim or not self.shipping_bins[bin] or not bin._svd_sell_immediately then return 0 end
     local total, pipeline = sell_shipping_bin(self, bin, true)
     if (total or 0) > 0 then
+        if self.bridge then
+            if pipeline then self:RecordQuestEvent(bin._svd_owner_id,"pipeline_sale",bin) end
+            self.bridge:push("sale",bin._svd_owner_id,total)
+            return total
+        end
         self:AddCoins(total, bin._svd_owner_id)
         local s=self:GetQuestState(bin._svd_owner_id)
         s.sale_income=(s.sale_income or 0)+total
@@ -794,6 +858,15 @@ function Economy:SellShippingBinNow(bin)
         self:RecordShippingRevenue(bin._svd_owner_id, total, bin)
     end
     return total or 0
+end
+
+-- Older v8 saves retained every paid quote. Keep only open quotes, in order.
+local function unpaid_sales(sales)
+    local open = {}
+    for _, sale in ipairs(sales) do
+        if not sale.settled then open[#open + 1] = sale end
+    end
+    return open
 end
 
 function Economy:SettleSales()
@@ -808,7 +881,18 @@ function Economy:SettleSales()
         end
     end
     local total = 0
-    for _, sale in ipairs(self.pending_sales) do
+    if self.bridge then
+        for bin in pairs(pipeline_bins) do self:RecordQuestEvent(bin._svd_owner_id,"pipeline_sale",bin) end
+        for bin,amount in pairs(shipping_revenue) do
+            self.bridge:push("sale",bin._svd_owner_id,amount)
+            total=total+amount
+        end
+        return total
+    end
+    -- A listener can queue a new quote during payment. Leave it for next dawn.
+    local batch = self.pending_sales
+    for index = 1, #batch do
+        local sale = batch[index]
         if not sale.settled then
             sale.settled = true
             if self.personal_coins_enabled and account_id(sale.owner_id) == nil then
@@ -822,6 +906,7 @@ function Economy:SettleSales()
             total = total + sale.coins
         end
     end
+    self.pending_sales = unpaid_sales(batch)
     for bin in pairs(pipeline_bins) do self:RecordQuestEvent(bin._svd_owner_id, "pipeline_sale", bin) end
     for bin, amount in pairs(shipping_revenue) do self:RecordShippingRevenue(bin._svd_owner_id, amount, bin) end
     if total > 0 then self.inst:PushEvent("svd_economy_dirty") end
@@ -835,13 +920,14 @@ function Economy:OnSave()
         team_coins = self.team_coins,
         personal_coins = self.personal_coins,
         territory_cores = self.territory_cores,
-        pending_sales = self.pending_sales,
+        pending_sales = unpaid_sales(self.pending_sales),
         next_sale_id = self.next_sale_id,
         market_day = self.market_day,
         market_multiplier = self.market_multiplier,
         quest_index = self.quest_index,
         built = self.built,
         shipping_coins = self.shipping_coins,
+        rod_claims=self.rod_claims, iridium_claims=self.iridium_claims, keg_voucher_given=self.keg_voucher_given,
         disrupted_day = self.disrupted_day,
         quest_accounts = self.quest_accounts,
         pending_quest_items = self.pending_quest_items,
@@ -855,7 +941,7 @@ function Economy:OnLoad(data)
     if validint(data.team_coins, 0, MAX_COINS) then self.team_coins = data.team_coins end
     if type(data.personal_coins) == "table" then self.personal_coins = data.personal_coins end
     if validint(data.territory_cores, 0, 1000000) then self.territory_cores = data.territory_cores end
-    if type(data.pending_sales) == "table" then self.pending_sales = data.pending_sales end
+    if type(data.pending_sales) == "table" then self.pending_sales = unpaid_sales(data.pending_sales) end
     if validint(data.next_sale_id, 1, MAX_COINS) then self.next_sale_id = data.next_sale_id end
     if validint(data.market_day, 0, MAX_COINS) then self.market_day = data.market_day end
     if type(data.market_multiplier) == "number" and data.market_multiplier >= 0.5 and data.market_multiplier <= 4 then
@@ -871,6 +957,15 @@ function Economy:OnLoad(data)
     self.quest_income,self.sale_income=data.quest_income,data.sale_income
     self.disrupted_day = data.disrupted_day
     if type(data.built) == "table" then self.built = data.built end
+    self.rod_claims=type(data.rod_claims)=="table" and data.rod_claims or {}
+    self.iridium_claims=type(data.iridium_claims)=="table" and data.iridium_claims or {}
+    -- 0.4.16 stored no recipient for shared rewards. Only migrate attributable claims.
+    if not data.rod_claims then
+        for id,state in pairs(self.quest_accounts) do
+            if state.rod_sketch_given then self.rod_claims[id]=true end
+        end
+    end
+    self.keg_voucher_given=data.keg_voucher_given==true
     if validint(data.shipping_coins, 0, MAX_COINS) then self.shipping_coins = data.shipping_coins end
     -- Old test worlds may contain removed produce in saved daily orders.
     local catalog=require("svdf_data").by
@@ -887,6 +982,7 @@ function Economy:OnLoad(data)
         for slot=1,2 do
             local q=state.quests[slot]
             if q and q.kind=="daily" then
+                farmdaily.migrate(q)
                 local invalid=false
                 for _,entry in ipairs(q.requirements or {}) do
                     local a=entry.alternatives or {}

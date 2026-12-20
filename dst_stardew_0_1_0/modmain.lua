@@ -1,5 +1,7 @@
 GLOBAL.setmetatable(env, { __index = function(_, key) return GLOBAL.rawget(GLOBAL, key) end })
 local T = require("svd_locale").Text
+require("svd_notice").Install(env)
+require("svd_cluster").Install(env)
 
 PrefabFiles = { "svd_farm", "svd_farm_basic", "svd_meatrack", "svd_seeds", "svd_blueprints", "svd_template_trader", "svd_merchant", "svd_merchant_npc", "svd_wanderer", "svd_wanderer_npc", "svd_wanderer_items", "svd_shipping_bin", "svd_quest_board", "svd_territory" }
 Assets = {
@@ -59,6 +61,7 @@ AddPrefabPostInit("world", function(inst)
     if inst.ismastersim and inst.components.svd_economy == nil then
         inst:AddComponent("svd_economy")
         inst.components.svd_economy.personal_coins_enabled = GetModConfigData("coin_mode") ~= "team"
+        require("svd_cluster").Bind(inst.components.svd_economy)
     end
 end)
 
@@ -302,7 +305,7 @@ container_params.svd_meatrack = {
 }
 
 STRINGS.NAMES.SVD_FARM = T("高级农场")
-STRINGS.RECIPE_DESC.SVD_FARM = T("双倍产量，不返种。星露谷作物冬停。","Double yield, no seeds. Stardew rests in winter.")
+STRINGS.RECIPE_DESC.SVD_FARM = T("每株多收1个，不返种。成熟后可跨季采收。","+1 per plant. No seeds. Ripe crops keep.")
 STRINGS.CHARACTERS.GENERIC.DESCRIBE.SVD_FARM = T("一次种下一颗种子。")
 STRINGS.CHARACTERS.GENERIC.DESCRIBE.FARMPLOT = T("一次种下一颗种子。")
 STRINGS.NAMES.SVD_FARM_BASIC_SKETCH = T("基础农场草图")
@@ -419,6 +422,8 @@ AddRecipe2("svd_wanderer_stall", { Ingredient("boards", 4), Ingredient("cutstone
 }, { "STRUCTURES", "GARDENING" })
 
 -- Merchant purchases are real craft-menu recipes, backed by server-side coin checks.
+STRINGS.NAMES.SVDPOWER_BATTERY=T("蓄电池","Battery")
+modimport("equipment416.lua")
 modimport("farm_expansion.lua")
 local WANDERER_CATALOG = require("svd_wanderer_products")
 -- Each seller type gets its own filter. Otherwise every stall's products appear
@@ -454,6 +459,7 @@ local function clear_wanderer_shop_tags(player)
     player._svd_open_wanderer_stall_guid = nil
     for k in pairs(player._svdf_stock or {}) do player:RemoveTag("svdf_offer_"..k) end
     player._svdf_stock=nil
+    player._svdf_stock_count=nil
     player._svd_open_wanderer_offer = nil
 end
 local function set_wanderer_shop_tags(player, shop_type, random_prefab, unlock_count, stall_guid)
@@ -474,8 +480,10 @@ local function set_wanderer_shop_tags(player, shop_type, random_prefab, unlock_c
     end
     if shop_type==9 and random_prefab then
         player._svdf_stock={}
+        player._svdf_stock_count=0
         for k in string.gmatch(random_prefab,"|([^|]+)") do
-            player._svdf_stock[k]=true
+            player._svdf_stock_count=player._svdf_stock_count+1
+            player._svdf_stock[k]=player._svdf_stock_count
             player:AddTag("svdf_offer_"..k)
         end
         random_prefab=string.match(random_prefab,"^[^|]*")
@@ -488,6 +496,7 @@ end
 
 local function close_wanderer_shop(player)
     player._svd_open_wanderer_stall = nil
+    player._svd_purchase_counts = nil
     set_wanderer_shop_tags(player, nil)
 end
 
@@ -501,10 +510,19 @@ local function open_wanderer_shop(player, npc)
     local random_prefab = shop:DisplayOffer()
     player._svd_open_wanderer_stall = stall
     set_wanderer_shop_tags(player, shop.shop_type, random_prefab, shop.unlock_count, stall.GUID)
-    SendModRPCToClient(CLIENT_MOD_RPC[WANDERER_RPC_NAMESPACE].OPEN_SHOP, player.userid, shop.shop_type, random_prefab, shop.unlock_count, stall.GUID)
+    SendModRPCToClient(CLIENT_MOD_RPC[WANDERER_RPC_NAMESPACE].OPEN_SHOP, player.userid, shop.shop_type, random_prefab, shop.unlock_count, stall.GUID, shop:StockSummary())
     return true
 end
 
+local territory_range=AddAction("SVD_TERRITORY_RANGE",T("切换领地范围显示","Toggle border"),function(act)
+    local stone=act.target
+    if not (stone and stone.SvdToggleBorder) then return false end
+    stone:SvdToggleBorder()
+    return true
+end)
+territory_range.rmb=true
+AddStategraphActionHandler("wilson",GLOBAL.ActionHandler(territory_range,"doshortaction"))
+AddStategraphActionHandler("wilson_client",GLOBAL.ActionHandler(territory_range,"doshortaction"))
 local OPEN_WANDERER_SHOP = AddAction("SVD_OPEN_WANDERER_SHOP", T("交易"), function(act)
     local player, npc = act.doer, act.target
     if player == nil or npc == nil or not player:IsNear(npc, 4) then return false end
@@ -523,11 +541,12 @@ local REFRESH_WANDERER_STOCK = AddAction("SVD_REFRESH_WANDERER_STOCK", T("刷新
     local stall, player = act.target, act.doer
     local shop = stall ~= nil and stall:IsValid() and stall.components.svd_wanderershop or nil
     if shop == nil or player == nil or not player:IsNear(stall, 6) then return false end
-    local ok, message = shop:RefreshRandomProduct(player)
-    if message ~= nil and player.components.talker ~= nil then player.components.talker:Say(message) end
+    local ok, _, key, value = shop:RefreshRandomProduct(player)
+    if key~="pending" then require("svd_notice").Send(player, key or "no_stock", value) end
     return ok
 end)
 REFRESH_WANDERER_STOCK.rmb = true
+REFRESH_WANDERER_STOCK.silent_generic_fail = true
 AddStategraphActionHandler("wilson", GLOBAL.ActionHandler(REFRESH_WANDERER_STOCK, "doshortaction"))
 AddStategraphActionHandler("wilson_client", GLOBAL.ActionHandler(REFRESH_WANDERER_STOCK, "doshortaction"))
 local inspectable_scene_action_callbacks = {}
@@ -576,10 +595,12 @@ local function close_stall_client(stall_guid)
     player:PushEvent("refreshcrafting")
 end
 AddClientModRPCHandler(WANDERER_RPC_NAMESPACE, "CLOSE_STALL", close_stall_client)
-AddClientModRPCHandler(WANDERER_RPC_NAMESPACE, "OPEN_SHOP", function(shop_type, random_prefab, unlock_count, stall_guid)
+AddClientModRPCHandler(WANDERER_RPC_NAMESPACE, "OPEN_SHOP", function(shop_type, random_prefab, unlock_count, stall_guid, stock)
     local player = GLOBAL.ThePlayer
     if player == nil or type(shop_type) ~= "number" then return end
     set_wanderer_shop_tags(player, shop_type, random_prefab, unlock_count, stall_guid)
+    player._svd_purchase_counts = stock and require("json").decode(stock) or {}
+    player:PushEvent("svd_offer_counts")
     if player.HUD ~= nil then
         player.HUD:OpenCrafting()
         local menu = player.HUD.controls ~= nil and player.HUD.controls.craftingmenu or nil
@@ -593,10 +614,12 @@ AddClientModRPCHandler(WANDERER_RPC_NAMESPACE, "OPEN_SHOP", function(shop_type, 
     end
     player:PushEvent("refreshcrafting")
 end)
-AddClientModRPCHandler(WANDERER_RPC_NAMESPACE, "STOCK_CHANGED", function(shop_type, random_prefab, unlock_count, stall_guid)
+AddClientModRPCHandler(WANDERER_RPC_NAMESPACE, "STOCK_CHANGED", function(shop_type, random_prefab, unlock_count, stall_guid, stock)
     local player = GLOBAL.ThePlayer
     if player == nil or player._svd_open_wanderer_type ~= shop_type or player._svd_open_wanderer_stall_guid ~= stall_guid then return end
     set_wanderer_shop_tags(player, shop_type, random_prefab, unlock_count, stall_guid)
+    player._svd_purchase_counts = stock and require("json").decode(stock) or {}
+    player:PushEvent("svd_offer_counts")
     player:PushEvent("refreshcrafting")
 end)
 AddPrefabPostInit("player_classified", function(inst)
@@ -731,16 +754,8 @@ local function add_wanderer_purchase_recipe(type_def, product, unlock, random_sl
     local suffix = random_slot and ("random_" .. product.key) or product.key
     local recipe = "svd_wanderer_buy_" .. type_def.key .. "_" .. suffix
     local item_name = STRINGS.NAMES[string.upper(product.prefab)] or product.prefab
-    if require("svd_locale").IsChinese then
-        STRINGS.NAMES[string.upper(recipe)] = string.format(T("[%d金币] %s%s"), product.price, item_name, random_slot and T("（随机）") or "")
-        STRINGS.RECIPE_DESC[string.upper(recipe)] = string.format(T("%s：%d金币/件。每日补货%d件。Ctrl＋左键最多购买10件。"), type_def.name, product.price, product.daily_limit)
-    else
-        -- Keep the single-line header for the item name. Price and stock fit below.
-        STRINGS.NAMES[string.upper(recipe)] = item_name
-        local price = tostring(product.price) .. (product.price == 1 and " coin" or " coins")
-        STRINGS.RECIPE_DESC[string.upper(recipe)] = string.format(
-            "%s%s each, %d/day. Ctrl+left-click: up to 10.", random_slot and "Random: " or "", price, product.daily_limit)
-    end
+    STRINGS.NAMES[string.upper(recipe)] = item_name .. (product.pack > 1 and (" ×" .. product.pack) or "")
+    STRINGS.RECIPE_DESC[string.upper(recipe)] = require("svd_offer_text").Describe(product,random_slot,0)
     AddRecipe2(recipe, {}, TECH.NONE, {
         product = product.prefab,
         description = recipe,
@@ -750,12 +765,13 @@ local function add_wanderer_purchase_recipe(type_def, product, unlock, random_sl
         atlas = product.atlas,
         image = product.image,
     }, { "SVD_WANDERER_" .. string.upper(type_def.key) })
-    WANDERER_BUY_RECIPES[recipe] = { typeid = type_def.id, key = product.key,
+    WANDERER_BUY_RECIPES[recipe] = { typeid = type_def.id, key = product.key, product = product,
         unlock = unlock or 0, random = random_slot == true, order = order }
 end
 for _, type_def in ipairs(WANDERER_CATALOG.types) do
     for order, entry in ipairs(type_def.catalog) do
         if entry.random then
+            local order = type_def.random_position
             local placeholder = "svd_wanderer_buy_" .. type_def.key .. "_random_locked"
             STRINGS.NAMES[string.upper(placeholder)] = T("随机商品（未解锁）")
             STRINGS.RECIPE_DESC[string.upper(placeholder)] = T("给予解锁石后开放，每天轮换一种商品。")
@@ -775,7 +791,22 @@ for _, type_def in ipairs(WANDERER_CATALOG.types) do
     end
 end
 
+-- MiniMax shows fewer seeds in winter. Reserve the seven seasonal cells
+-- even when their seeds are unavailable, so the random slot stays at nine.
+for i=2,8 do
+    local id="svd_wanderer_buy_minimax_empty_"..i
+    STRINGS.NAMES[string.upper(id)]=T("当季种子栏","Seasonal Seeds")
+    STRINGS.RECIPE_DESC[string.upper(id)]=T("随季节补货，冬季无应季种子。","Seasonal stock. Empty in winter.")
+    AddRecipe2(id,{},TECH.NONE,{product="seeds",description=id,nounlock=true,
+        builder_tag="svd_wanderer_locked_placeholder",atlas="images/inventoryimages.xml",image="seeds.tex"},
+        {"SVD_WANDERER_MINIMAX"})
+    WANDERER_BUY_RECIPES[id]={typeid=9,placeholder=true,seasonal=true,order=i,unlock=math.max(0,i-4)}
+end
+local function slot_notice(player,offer)
+    return offer and offer.seasonal and (player._svd_open_wanderer_unlock_count or 0)>=offer.unlock and "seasonal" or "locked"
+end
 local function can_buy_from_stall(stall, recipe_def)
+    if recipe_def.placeholder then return false end
     if stall == nil or not stall:IsValid() or not stall:HasTag("svd_wanderer_stall") then return false end
     local shop = stall.components ~= nil and stall.components.svd_wanderershop or nil
     local shop_type = shop ~= nil and shop.shop_type or stall._svd_shop_type:value()
@@ -801,13 +832,14 @@ local function refresh_open_wanderer_shop(stall)
     for _, player in ipairs(GLOBAL.AllPlayers or {}) do
         if player._svd_open_wanderer_stall == stall then
             set_wanderer_shop_tags(player, shop.shop_type, random_prefab, shop.unlock_count, stall.GUID)
-            SendModRPCToClient(CLIENT_MOD_RPC[WANDERER_RPC_NAMESPACE].STOCK_CHANGED, player.userid, shop.shop_type, random_prefab, shop.unlock_count, stall.GUID)
+            SendModRPCToClient(CLIENT_MOD_RPC[WANDERER_RPC_NAMESPACE].STOCK_CHANGED, player.userid, shop.shop_type, random_prefab, shop.unlock_count, stall.GUID, shop:StockSummary())
         end
     end
 end
 local function register_wanderer_stall(stall)
     wanderer_stalls[stall] = true
     stall:ListenForEvent("svd_wanderer_random_stock_changed", refresh_open_wanderer_shop)
+    stall:ListenForEvent("svd_wanderer_count_changed", refresh_open_wanderer_shop)
     stall:ListenForEvent("svd_wanderer_unlock_changed", refresh_open_wanderer_shop)
     local function close_for_visitors()
         if GLOBAL.TheWorld == nil or not GLOBAL.TheWorld.ismastersim then return end
@@ -871,7 +903,7 @@ local function purchase_wanderer_offer(player, stall_guid, recipe, sequence, qua
     if not npc:IsValid() or not player:IsNear(npc, 6) then return false end
     player._svd_last_wanderer_purchase = sequence
     if def.placeholder then
-        if player.components.talker ~= nil then player.components.talker:Say(T("你需要解锁石")) end
+        require("svd_notice").Send(player,slot_notice(player,def))
         return false
     end
     return shop:Purchase(player, def.key, def.random, quantity)
@@ -1011,8 +1043,9 @@ AddClassPostConstruct("widgets/redux/craftingmenu_hud", function(self)
 
         -- The Everything tab also lists recipes with the vanilla "hide" state.
         for recipe, offer in pairs(WANDERER_BUY_RECIPES) do
-            if (offer.typeid==9 and not offer.random and not (owner._svdf_stock and owner._svdf_stock[offer.key])) or owner._svd_open_wanderer_type ~= offer.typeid
-                or (offer.placeholder and owner._svd_open_wanderer_offer ~= nil)
+            if (offer.seasonal and offer.order <= (owner._svdf_stock_count or 1))
+                or (offer.typeid==9 and not offer.random and not offer.seasonal and not (owner._svdf_stock and owner._svdf_stock[offer.key])) or owner._svd_open_wanderer_type ~= offer.typeid
+                or (offer.random and offer.placeholder and owner._svd_open_wanderer_offer ~= nil)
                 or (offer.random and not offer.placeholder and not builder:CanLearn(recipe)) then
                 hud.valid_recipes[recipe] = nil
             elseif not builder:CanLearn(recipe) and hud.valid_recipes[recipe] ~= nil then
@@ -1034,6 +1067,26 @@ AddClassPostConstruct("widgets/redux/craftingmenu_details", function(details)
         local recipe = details.data ~= nil and details.data.recipe.name or nil
         return WANDERER_BUY_RECIPES[recipe] ~= nil and recipe or nil
     end
+    -- DST caches the description when the selected recipe stays the same.
+    local populate=details.PopulateRecipeDetailPanel
+    details.PopulateRecipeDetailPanel=function(widget,data,...)
+        local name=data and data.recipe and data.recipe.name
+        local offer=name and WANDERER_BUY_RECIPES[name]
+        if offer and offer.product then
+            local fmt=require("svd_offer_text")
+            local counts=widget.owner._svd_purchase_counts or {}
+            STRINGS.RECIPE_DESC[string.upper(name)]=fmt.Describe(offer.product,offer.random,
+                counts[fmt.Key(offer.product,offer.random)] or 0)
+        end
+        return populate(widget,data,...)
+    end
+    details.inst:ListenForEvent("svd_offer_counts",function()
+        if get_offer_name() and details:IsVisible() then
+            local data=details.data
+            details.data=nil
+            details:PopulateRecipeDetailPanel(data)
+        end
+    end,details.owner)
     local function wrap_build_button(root)
         wrap_wanderer_button(root.button, get_offer_name, function(recipe, batch)
             click_wanderer_offer(details.owner, recipe, batch)
@@ -1054,7 +1107,7 @@ AddClassPostConstruct("widgets/redux/craftingmenu_details", function(details)
         local root = widget.build_button_root
         if root == nil or get_offer_name() == nil then return end
         if widget.data.meta.build_state == "hint" then
-            root.teaser:SetString(T("你需要解锁石"))
+            root.teaser:SetString((require("svd_notice").Format(slot_notice(widget.owner,WANDERER_BUY_RECIPES[get_offer_name()]))))
         elseif root.button:IsVisible() then
             root.button:SetText(T("购买"))
         end
@@ -1066,13 +1119,17 @@ AddClassPostConstruct("widgets/redux/craftingmenu_widget", function(menu)
     menu.UpdateRecipeGrid = function(widget, ...)
         local type_def = WANDERER_CATALOG.types[widget.owner._svd_open_wanderer_type]
         if type_def ~= nil and widget.current_filter_name == "SVD_WANDERER_" .. string.upper(type_def.key) then
-            local unlock_count = widget.owner._svd_open_wanderer_unlock_count or 0
+            -- Keep physical slots stable when more goods are unlocked after the random slot.
+            local function position(entry)
+                if entry.typeid==9 and not entry.random and not entry.seasonal then
+                    return (widget.owner._svdf_stock or {})[entry.key] or 99
+                end
+                return entry.order
+            end
             table.sort(widget.filtered_recipes, function(first, second)
                 local a, b = WANDERER_BUY_RECIPES[first.recipe.name], WANDERER_BUY_RECIPES[second.recipe.name]
-                local a_group = a == nil and 4 or a.random and 3 or a.unlock > unlock_count and 2 or 1
-                local b_group = b == nil and 4 or b.random and 3 or b.unlock > unlock_count and 2 or 1
-                if a_group ~= b_group then return a_group < b_group end
-                if a ~= nil and b ~= nil and a.order ~= b.order then return a.order < b.order end
+                if (a == nil) ~= (b == nil) then return a ~= nil end
+                if a ~= nil and position(a) ~= position(b) then return position(a) < position(b) end
                 return first.recipe.name < second.recipe.name
             end)
             local current = widget.details_root.data
@@ -1143,17 +1200,24 @@ local function get_merchant_stall(merchant)
     local stall = merchant ~= nil and merchant._svd_merchant_stall or nil
     return stall ~= nil and stall:IsValid() and stall:HasTag("svd_territory_stone") and stall or nil
 end
-local function exchange_gold(act, amount)
+local function exchange_gold(act, amount, approved)
     local player, merchant = act.doer, act.target
     local economy = GLOBAL.TheWorld.components.svd_economy
     if player == nil or merchant == nil or not merchant:HasTag("svd_merchant") or get_merchant_stall(merchant) == nil or economy == nil then return false end
-    if economy:GetCoins(player) < amount * FIXED_GOLD_RATE then
+    if economy.bridge and not approved then
+        return economy.bridge:pay(player,amount*FIXED_GOLD_RATE,function(paid)
+            if not paid or not player:IsValid() or player:HasTag("playerghost") or not merchant:IsValid()
+                or not player:IsNear(merchant,6) then return false end
+            return exchange_gold(act,amount,true)
+        end)
+    end
+    if not approved and economy:GetCoins(player) < amount * FIXED_GOLD_RATE then
         if player.components.talker ~= nil then player.components.talker:Say(string.format(T("%s不足", "Not enough coins."), economy:GetCoinLabel())) end
         return false
     end
     local gold = GLOBAL.SpawnPrefab("goldnugget")
     if gold == nil then return false end
-    if not economy:SpendCoins(amount * FIXED_GOLD_RATE, player) then gold:Remove(); return false end
+    if not approved and not economy:SpendCoins(amount * FIXED_GOLD_RATE, player) then gold:Remove(); return false end
     if gold.components.stackable ~= nil and amount > 1 then gold.components.stackable:SetStackSize(amount) end
     local given = player.components.inventory ~= nil and player.components.inventory:GiveItem(gold) or false
     if not given then
@@ -1199,10 +1263,10 @@ local function add_quest_reroll_action(name, label, kind)
         local economy = GLOBAL.TheWorld.components.svd_economy
         if board == nil or not board:HasTag("svd_quest_board") or economy == nil then return false end
         local ok,free = economy:RerollQuest(kind, act.doer)
-        if ok and act.doer and act.doer.components.talker then
-            act.doer.components.talker:Say(free and T("本次免费，下次50金","Free reroll. Next costs 50.") or T("已刷新，花费50金","Rerolled for 50 coins."))
-        end
-        if not ok and act.doer ~= nil and act.doer.components.talker ~= nil then act.doer.components.talker:Say(T("金币不足，或每日任务无法刷新")) end
+        if economy.bridge and ok then return true end
+        if free=="offline" then require("svd_notice").Send(act.doer,"offline") return false end
+        local key = ok and (free and "free" or "paid") or (free == "coins" and "need50" or "unavailable")
+        require("svd_notice").Send(act.doer, key)
         return ok
     end)
     action.rmb = true
@@ -1213,12 +1277,16 @@ end
 
 local REROLL_DAILY = add_quest_reroll_action("SVD_REROLL_DAILY", T("刷新日常（每日首免，之后50金）","Reroll daily (first free, then 50)"), "daily")
 
+REROLL_DAILY.silent_generic_fail = true
 local quest_json = GLOBAL.require("json")
-local function send_quest_panel(player, id, opening)
+local function send_quest_panel(player, id, opening, claim_iridium)
     local board = type(id) == "number" and GLOBAL.Ents[id] or nil
     if player == nil or not player:IsValid() or player:HasTag("playerghost")
         or board == nil or not board:IsValid() or board.SvdGetQuestPanel == nil
         or not player:IsNear(board, 6) then return false end
+    if claim_iridium and board:HasTag("svd_quest_board") then
+        GLOBAL.TheWorld.components.svd_economy:ClaimIridium(player)
+    end
     local data = board:SvdGetQuestPanel(player)
     if player == GLOBAL.ThePlayer and GLOBAL.TheFrontEnd ~= nil then
         GLOBAL.require("screens/svd_quest_screen").Show(data, opening)
@@ -1230,6 +1298,7 @@ end
 AddClientModRPCHandler("svdquest", "panel", function(payload, opening)
     GLOBAL.require("screens/svd_quest_screen").Show(quest_json.decode(payload), opening)
 end)
+AddModRPCHandler("svdquest", "iridium", function(player,id) send_quest_panel(player,id,false,true) end)
 AddModRPCHandler("svdquest", "read", function(player, id) send_quest_panel(player, id, false) end)
 local open_quest_panel = AddAction("SVD_OPEN_QUEST_PANEL", T("查看任务"), function(act)
     return act.target ~= nil and send_quest_panel(act.doer, act.target.GUID, true)
@@ -1271,7 +1340,7 @@ AddPlayerPostInit(function(player)
             local s=economy and economy:GetQuestState(p)
             if s and s.quest_index==1 and not s.guide_hint and p.components.talker then
                 s.guide_hint=true
-                p.components.talker:Say(T("用1根树枝做任务板，另交1根领种子。","Build a Quest Board with 1 Twig. Give it another for seeds."),6)
+                require("svd_notice").Send(p, "hint")
             end
         end)
     end)
@@ -1759,6 +1828,8 @@ AddComponentPostInit("crop", function(self)
         local position = crop.inst:GetPosition()
         local harvested, product = harvest(crop, harvester, ...)
         if harvested and product ~= nil then
+            local skill=harvester and harvester.components.svd_farming
+            if skill then skill:Harvest("plot") end
             local function give_bonus(prefab, seed_crop)
                 local bonus = GLOBAL.SpawnPrefab(prefab)
                 if bonus == nil then return end
@@ -1782,8 +1853,11 @@ AddComponentPostInit("crop", function(self)
     end
     self.GetWorldGrowthRateMultiplier = function(crop)
         local farm = crop.grower
-        if farm ~= nil and farm:IsValid() and farm:HasTag("svd_farm_advanced") and GLOBAL.TheWorld.state.iswinter then
-            return 1
+        if farm ~= nil and farm:IsValid() and farm:HasTag("svd_farmplot") then
+            -- Grower already provides the permanent rate. Keep the cold gate,
+            -- except for advanced winter plots, and drop rain/spring bonuses.
+            if farm:HasTag("svd_farm_advanced") and GLOBAL.TheWorld.state.iswinter then return 1 end
+            return GLOBAL.math.min(1, get_growth_multiplier(crop))
         end
         return get_growth_multiplier(crop)
     end
@@ -1896,10 +1970,9 @@ if GetModConfigData("run_startup_tests") == true then
                     local settled = economy:SettleSales()
                     GLOBAL.assert(settled == 2 and inst.components.container:GetItemInSlot(1) == nil and economy.team_coins == beforecoins + 2,
                         "registered goods must be removed and paid once during dawn settlement")
-                    GLOBAL.assert(inst.components.container:GetItemInSlot(2) == unregistered and #economy.pending_sales == beforepending + 1,
-                        "dawn settlement must preserve unregistered goods and record the sale")
+                    GLOBAL.assert(inst.components.container:GetItemInSlot(2) == unregistered and #economy.pending_sales == 0,
+                        "dawn settlement must preserve unregistered goods and clear paid quotes")
                     inst.components.container:DropEverything()
-                    economy.pending_sales[#economy.pending_sales] = nil
                     economy.team_coins = beforecoins
                 elseif prefab == "svd_merchant_npc" then
                     local lamp = GLOBAL.SpawnPrefab("svd_territory_stone")
@@ -2282,17 +2355,21 @@ if GetModConfigData("run_startup_tests") == true then
             local special = WANDERER_CATALOG.types[8]
             GLOBAL.assert(special.random_unlock == 5 and #special.random_goods > 0, "special merchant lacks its rare pool or all five unlocks")
             for _, product in ipairs(special.random_goods) do
+                local fixed_price
+                for _, fixed in ipairs(special.catalog) do
+                    if fixed.prefab == product.prefab then fixed_price = fixed.price; break end
+                end
                 local matching_price = false
                 for shop_id = 1, 6 do
                     for _, original in ipairs(WANDERER_CATALOG.types[shop_id].random_goods) do
-                        if original.prefab == product.prefab and original.price * 10 == product.price
+                        if original.prefab == product.prefab and (fixed_price or original.price * 10) == product.price
                             and original.daily_limit == product.daily_limit and original.rarity == product.rarity then
                             matching_price = true
                             break
                         end
                     end
                 end
-                GLOBAL.assert(product.rarity >= 3 and matching_price, "special merchant imported the wrong rarity, stock, or price")
+                GLOBAL.assert(product.imported and product.rarity >= 3 and matching_price, "special merchant imported the wrong rarity, stock, or price")
             end
             local shop_stall = GLOBAL.SpawnPrefab("svd_wanderer_stall")
             local shop_buyer = GLOBAL.CreateEntity()
@@ -2403,8 +2480,8 @@ if GetModConfigData("run_startup_tests") == true then
                         if is_visible then visible_fixed = visible_fixed + 1 end
                     end
                 end
-                GLOBAL.assert(visible_fixed == 4 + math.min(expected_unlock, 4),
-                    "wanderer panel must reveal exactly one fixed good per unlock stone before the random slot")
+                GLOBAL.assert(visible_fixed == 4 + expected_unlock - (expected_unlock >= 5 and 1 or 0),
+                    "GPT must reveal one fixed item per stone except the fifth, which opens the random slot")
             end
             assert_visible_wanderer_catalog(0)
             local matching_stall = nearby_wanderer_stall(shop_buyer, WANDERER_BUY_RECIPES[buy_recipe])
@@ -2762,7 +2839,7 @@ if GetModConfigData("run_startup_tests") == true then
             GLOBAL.assert(economy:SettleSales() == expectedcoins and economy.team_coins == expectedcoins, "T+1 settlement did not credit the shared ledger")
             GLOBAL.assert(economy:SettleSales() == 0 and economy.team_coins == expectedcoins, "sale settlement paid twice")
             local savedledger = economy:OnSave()
-            GLOBAL.assert(savedledger.version == 8 and savedledger.team_coins == expectedcoins and #savedledger.pending_sales == 5, "economy save payload invalid")
+            GLOBAL.assert(savedledger.version == 8 and savedledger.team_coins == expectedcoins and #savedledger.pending_sales == 0, "economy save payload invalid")
             economy.team_coins = 0
             economy:OnLoad(savedledger)
             GLOBAL.assert(economy.team_coins == expectedcoins, "current economy data did not restore")

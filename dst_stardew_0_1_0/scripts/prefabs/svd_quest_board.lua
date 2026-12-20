@@ -1,5 +1,6 @@
 local T = require("svd_locale").Text
 require "prefabutil"
+local F=require("svd_farming_rules")
 local Display = require("svd_quest_display")
 
 local assets = { Asset("ANIM", "anim/svd_quest_board.zip") }
@@ -18,8 +19,14 @@ local function fn()
     inst.components.inspectable.descriptionfn = function() return T("点击任务板查看任务。") end
     inst.SvdGetQuestPanel = function(_, viewer)
         local economy = TheWorld.components.svd_economy
+        economy:ClaimFarmMilestones(viewer)
         local snapshot = Display.GetSnapshot(economy, viewer)
+        snapshot.rod_sales=economy:RodSales()
+        snapshot.rod_claimed=viewer and economy.rod_claims[viewer.userid] or false
+        snapshot.iridium_claimed=viewer and economy.iridium_claims[viewer.userid] or false
         snapshot.id = inst.GUID
+        local skill=viewer and viewer.components.svd_farming
+        if skill then snapshot.farming=skill:Snapshot() end
         return snapshot
     end
     inst:AddComponent("trader")
@@ -28,27 +35,27 @@ local function fn()
     inst.components.trader:SetAcceptTest(function(_, item, giver, count)
         local economy = TheWorld.components.svd_economy
         local amount = count or (item ~= nil and item.components.stackable ~= nil and item.components.stackable:StackSize() or 1)
-        return item ~= nil and economy ~= nil and amount > 0 and economy:GetQuestForItem(item.prefab, giver) ~= nil
+        return item ~= nil and economy ~= nil and amount > 0 and economy:GetQuestForItem(F.Base(item.prefab), giver) ~= nil
             and (not economy.personal_coins_enabled or giver ~= nil and giver.userid ~= nil and giver.userid ~= "")
     end)
-    inst.components.trader:SetOnAccept(function(_, giver, item, count)
+    -- Clamp before DST splits the stack. Keep the original remainder, age and slot.
+    local trader = inst.components.trader
+    local accept_gift = trader.AcceptGift
+    trader.AcceptGift = function(self, giver, item, count)
         local economy = TheWorld.components.svd_economy
-        local submitted = count or (item.components.stackable ~= nil and item.components.stackable:StackSize() or 1)
-        local _, _, remaining = economy:GetQuestForItem(item.prefab, giver)
-        local consumed = math.min(submitted, remaining or submitted)
-        local ok, slot, completed = economy:ContributeQuest(item.prefab, consumed, inst, giver)
-        local excess = submitted - consumed
-        if ok and excess > 0 then
-            local remainder = SpawnPrefab(item.prefab)
-            if remainder ~= nil then
-                if remainder.components.stackable ~= nil then remainder.components.stackable:SetStackSize(excess) end
-                if giver == nil or giver.components.inventory == nil or not giver.components.inventory:GiveItem(remainder) then
-                    if giver ~= nil then remainder.Transform:SetPosition(giver.Transform:GetWorldPosition()) end
-                end
-            end
-        end
+        if item == nil or economy == nil or (economy.bridge and not economy.bridge:available()) then return false end
+        local _, _, remaining = economy:GetQuestForItem(F.Base(item.prefab), giver)
+        if remaining == nil then return false end
+        local stack = item.components.stackable
+        local take = math.min(count or 1, remaining, stack and stack:StackSize() or 1)
+        if take < 1 or take ~= math.floor(take) then return false end
+        return accept_gift(self, giver, item, take)
+    end
+    trader:SetOnAccept(function(_, giver, item, count)
+        local economy = TheWorld.components.svd_economy
+        local ok, _, completed = economy:ContributeQuest(F.Base(item.prefab), count, inst, giver, item)
         if ok and completed and giver ~= nil and giver.components.talker ~= nil then
-            giver.components.talker:Say(T("任务完成，奖励已发放"))
+            require("svd_notice").Send(giver, "reward")
         end
     end)
     inst:AddComponent("workable")

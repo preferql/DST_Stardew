@@ -38,7 +38,7 @@ table.insert(Assets, Asset("IMAGE", "images/svd_gold_turkey.tex"))
 table.insert(Assets, Asset("ANIM", "anim/svd_gold_turkey_badge.zip"))
 RegisterInventoryItemAtlas(atlas, "svd_gold_turkey.tex")
 
-STRINGS.NAMES.SVD_GOLD_TURKEY = T("金块搬运火鸡")
+STRINGS.NAMES.SVD_GOLD_TURKEY = T("金猫猫")
 STRINGS.RECIPE_DESC.SVD_GOLD_TURKEY = T("3天耗1金块，绑定取物和存物容器后放置，自动搬运，自动取金使用")
 AddRecipe2("svd_gold_turkey", { Ingredient("boards", 2), Ingredient("transistor", 2), Ingredient("goldnugget", 6) },
     TECH.SCIENCE_ONE, { atlas = atlas, image = "svd_gold_turkey.tex" }, { "TOOLS" })
@@ -73,15 +73,9 @@ local function deploy_at(act)
 end
 
 local bind = action("SVDPOWER_BIND", T("绑定容器"), bind_to, true)
-local deploy = action("SVDPOWER_DEPLOY", T("放置搬运火鸡"), deploy_at, true)
+local deploy = action("SVDPOWER_DEPLOY", T("放置搬运猫猫"), deploy_at, true)
 
-AddStategraphState("perd", State{
-    name = "svd_turkey_packed",
-    tags = { "busy" },
-    onenter = function(inst) inst.AnimState:PlayAnimation("idle_loop", true) end,
-})
-
-local retrieve = action("SVDPOWER_RETRIEVE", T("收回搬运火鸡"), function(act)
+local retrieve = action("SVDPOWER_RETRIEVE", T("收回搬运猫猫"), function(act)
     local transfer = act.target ~= nil and act.target.components.svdpower_transfer or nil
     return transfer ~= nil and act.doer:IsNear(act.target, 4) and transfer:Retrieve(act.doer)
 end, true)

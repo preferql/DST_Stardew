@@ -110,6 +110,7 @@ function Transfer:HasUnmatchedCargo()
 end
 
 function Transfer:SetPaused(paused)
+    if paused and self.retreat then self.retreat = true end
     self.paused = paused
     if self.inst._svd_turkey_paused ~= nil then self.inst._svd_turkey_paused:set(paused) end
     if paused then self.inst.components.locomotor:Stop() end
@@ -176,11 +177,13 @@ function Transfer:SyncBindings()
 end
 
 function Transfer:ClearBindings()
+    self.retreat = nil
     self.source, self.destination, self.binding_output, self.owner = nil, nil, false, nil
     self:SyncBindings()
 end
 
 function Transfer:SetDeployed(deployed)
+    self.retreat = nil
     self.deployed = deployed
     local inst = self.inst
     if self.uses_gold then self.fuel_clock = GetTime() end
@@ -311,7 +314,7 @@ function Transfer:GoldPlan()
     local low = reserve == nil or amount(reserve) <= FUEL_LOW
     local emergency = reserve == nil and self.fuel <= TUNING.TOTAL_DAY_TIME / 2
     local stranded = reserve == nil and self.fuel <= 0
-    -- Finish a loaded trip unless the turkey has already run out of fuel.
+    -- Finish a loaded trip unless the cat has already run out of fuel.
     if low and (stranded or #Cargo.Manifest(box, 1, CARGO_SLOTS) == 0) then
         local refill_at = self:FindFuelSource(source)
         if refill_at ~= nil and inst:GetDistanceSqToInst(refill_at) > REACH^2 then
@@ -341,6 +344,40 @@ function Transfer:GoldPlan()
     if self.fuel > 0 then return from, to, plan end
 end
 
+-- Finish the last delivery even if the grid has already stopped granting power.
+-- On short routes, step to one side of the line so both lids remain accessible.
+function Transfer:StepAside()
+    local source, dest = box_of(self.source), box_of(self.destination)
+    if source == nil or dest == nil or source == dest then return false end
+    local goal = self.retreat
+    if goal == true then
+        local a, b = self.source:GetPosition(), self.destination:GetPosition()
+        local dx, dz = a.x - b.x, a.z - b.z
+        local len = math.sqrt(dx*dx + dz*dz)
+        if len < .01 then return false end
+        dx, dz = dx / len, dz / len
+        local forward = math.min(3.4, len * .5)
+        local side = math.sqrt(math.max(0, 3.4^2 - forward^2))
+        for _, offset in ipairs({ side, -side, 2.6, -2.6 }) do
+            local x = b.x + forward*dx - offset*dz
+            local z = b.z + forward*dz + offset*dx
+            if TheWorld.Map:IsPassableAtPoint(x, 0, z) then
+                goal = Vector3(x, 0, z)
+                break
+            end
+        end
+        if goal == true then return false end
+        self.retreat = goal
+        self.retreat_end = GetTime() + 3
+    end
+    if GetTime() > self.retreat_end or self.inst:GetDistanceSqToPoint(goal:Get()) <= .65^2 then
+        return false
+    end
+    self.inst.components.locomotor:GoToPoint(goal, nil, false)
+    return true
+end
+
+
 function Transfer:Update()
     local inst = self.inst
     if inst._svd_sample_hint ~= nil and inst.components.container:IsOpen() then
@@ -354,6 +391,15 @@ function Transfer:Update()
         from, to, plan = self:PowerPlan()
     end
     local loco = inst.components.locomotor
+    if self.retreat then
+        if self.paused or inst.components.container:IsOpen() then
+            self.retreat = true
+            loco:Stop()
+            return
+        end
+        if from == nil and not refuelling and self:StepAside() then return end
+        self.retreat = nil
+    end
     if from == nil then
         if self.deployed and not refuelling then loco:Stop() end
         return
@@ -365,11 +411,20 @@ function Transfer:Update()
             local economy = TheWorld.components.svd_economy
             local step = self.source ~= nil and self.source.prefab == "svdrail_harvest_altar"
                 and to.inst:HasTag("svd_shipping_bin") and Logistics.DIRECT_TURKEY or Logistics.TURKEY
+            local delivered = false
             Cargo.Move(from, to, plan, function()
+                delivered = true
                 if self.uses_gold and economy ~= nil then economy:RecordQuestEvent(self.owner, "gold_turkey_delivery", inst) end
             end, step)
-        else
-            Cargo.Move(from, to, plan, nil, nil, true)
+            if delivered then
+                self.retreat = true
+                inst:FacePoint(target:GetPosition())
+                inst.sg:GoToState("gesture", "drop")
+            end
+        elseif Cargo.Move(from, to, plan, nil, nil, true) then
+            inst:FacePoint(target:GetPosition())
+            inst.sg:GoToState("gesture", "take")
+            inst.SoundEmitter:PlaySound("dontstarve/wilson/pickup_wood")
         end
     else
         loco:GoToPoint(target:GetPosition(), nil, false)
@@ -379,6 +434,7 @@ end
 function Transfer:OnSave()
     local data = {
         deployed = self.deployed,
+        retreat = self.retreat ~= nil or nil,
         binding_output = self.binding_output,
         fuel = self.fuel,
         paused = self.paused,
@@ -399,6 +455,7 @@ function Transfer:LoadPostPass(newents, data)
     if self.uses_gold then self.fuel = data.fuel or 0 end
     self:SetDeployed(data.deployed == true)
     self:SetPaused(self.deployed and data.paused == true)
+    self.retreat = self.deployed and data.retreat == true or nil
     self:SyncBindings()
 end
 

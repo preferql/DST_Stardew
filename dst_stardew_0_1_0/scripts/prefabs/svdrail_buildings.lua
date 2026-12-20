@@ -1,4 +1,5 @@
 local Cargo = require("svdrail_cargo")
+local Shelter = require("svd_shelter")
 local Track = require("svdrail_track")
 local Facing = require("svd_structure_facing")
 require("prefabutil")
@@ -168,13 +169,16 @@ local function altar()
     inst:AddTag("chest")
     inst:AddTag("svdrail_panel")
     inst:AddTag("svdrail_altar")
+    require("svd_workring").Attach(inst,15) -- svdrail_harvester RADIUS
     inst:SetInherentSceneAltAction(ACTIONS.SVDRAIL_PANEL)
     inst.entity:SetPristine()
     if not TheWorld.ismastersim then return inst end
     standard_structure(inst)
     inst:AddComponent("container")
     inst.components.container:WidgetSetup("svdrail_harvest_altar")
+    inst:AddComponent("svd_workring")
     inst:AddComponent("svdrail_harvester")
+    Shelter.Attach(inst)
     inst:ListenForEvent("onbuilt", function(_, data)
         local builder = data ~= nil and data.builder or nil
         if builder ~= nil then inst.components.svdrail_harvester.owner = builder.userid end
@@ -202,15 +206,20 @@ local function work_companion(bank, stategraph)
         inst.Transform:SetEightFaced()
     else
         inst.Transform:SetFourFaced()
+        -- Match Mint's 446.6-unit idle height. Keep the existing physics and speed.
+        if bank == "svd_titi" then
+            local scale = 446.6 / 378
+            inst.AnimState:SetScale(scale, scale, scale)
+        end
     end
     inst.AnimState:SetBank(bank)
     inst.AnimState:SetBuild(bank)
-    if bank == "perd" then inst.AnimState:Hide("hat") end
     inst.AnimState:PlayAnimation("idle_loop", true)
     inst:AddTag("character")
     inst:AddTag("companion")
     inst:AddTag("notraptrigger")
     inst:AddTag("svdrail_work_turkey")
+    Shelter.Protect(inst)
     inst:SetInherentSceneAction(ACTIONS.RUMMAGE)
     inst.persists = false
     inst.entity:SetPristine()
@@ -219,11 +228,11 @@ local function work_companion(bank, stategraph)
     inst:AddComponent("inspectable")
     inst:AddComponent("locomotor")
     inst.components.locomotor.walkspeed = 4
-    inst:AddComponent("combat")
+    -- No combat replica: direct target assignment and area attacks skip workers.
     inst:AddComponent("health")
     inst.components.health:SetMaxHealth(100)
     inst:AddComponent("container")
-    inst.components.container:WidgetSetup(bank == "perd" and "svdrail_work_turkey" or "svd_mint_worker")
+    inst.components.container:WidgetSetup(bank == "svd_titi" and "svdrail_work_turkey" or "svd_mint_worker")
     inst:AddComponent("lootdropper")
     inst:SetStateGraph(stategraph)
     if bank == "svd_mint" then
@@ -255,9 +264,7 @@ return Prefab("svdrail_platform", platform, assets("svdrail_platform"), { "svdra
     Prefab("svdrail_freight_cart", cart, assets("svdrail_freight_cart")),
     Prefab("svdrail_harvest_altar", altar, assets("svdrail_harvest_altar"), { "svd_mint_worker" }),
     Prefab("svd_mint_worker", function() return work_companion("svd_mint", "SGsvd_mint") end, assets("svd_mint")),
-    Prefab("svdrail_work_turkey", function() return work_companion("perd", "SGperd") end, {
-        Asset("ANIM", "anim/perd_basic.zip"), Asset("ANIM", "anim/perd.zip"), Asset("SOUND", "sound/perd.fsb"),
-    }),
+    Prefab("svdrail_work_turkey", function() return work_companion("svd_titi", "SGsvd_titi") end, assets("svd_titi")),
     MakePlacer("svdrail_platform_placer", "svdrail_platform", "svdrail_platform", "idle", nil, nil, nil, nil, Facing.FRONT_OFFSET, "eight", add_bay_overlay),
     MakePlacer("svdrail_control_placer", "svdrail_control", "svdrail_control", "idle", nil, nil, nil, nil, Facing.FRONT_RIGHT_OFFSET, "eight"),
     MakePlacer("svdrail_harvest_altar_placer", "svdrail_harvest_altar", "svdrail_harvest_altar", "idle")

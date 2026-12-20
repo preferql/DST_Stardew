@@ -4,7 +4,7 @@ Grid.LAMP_MODE = { AUTO = 0, ON = 1, OFF = 2 }
 Grid.LAMP_MODE_NAMES = { [0] = T("自动开启"), [1] = T("长期开启"), [2] = T("长期关闭") }
 local RANGE_SQ = Grid.RANGE ^ 2
 local LOAD_KINDS = { "lamp", "cookpot", "assembler", "turkey", "logging_altar", "gold_extractor", "ice_maker", "lamp_large", "electric_suppressor", "refrigerator" }
-local LOAD_NAMES = { T("电灯"), T("烹饪锅"), T("制造机"), T("搬运火鸡"), T("伐木祭坛"), T("金块提取箱"), T("制冰机"), T("大电灯"), T("电力雪球发射机"), T("电力冰箱") }
+local LOAD_NAMES = { T("电灯"), T("烹饪锅"), T("制造机"), T("电猫猫"), T("伐木祭坛"), T("金块提取箱"), T("制冰机"), T("大电灯"), T("电力雪球发射机"), T("电力冰箱") }
 local LOAD_COSTS = { 1, 2, 2, 1, 2, 1, 2, 2, 2, 2 }
 
 function Grid.InstallActivity(inst, height, blue)
@@ -332,7 +332,7 @@ function Grid.FormatReport(value, detailed)
     end
     fields[3] = fields[3] + fields[large_lamp_field]
     return string.format(
-        T("电线杆 %d    蒸汽机 %d    电灯 %d\n自动烹饪锅 %d    制造机 %d    搬运火鸡 %d\n伐木祭坛 %d    金块提取箱 %d    制冰机 %d\n蒸汽机    缺燃料 %d    满载 %d    半载 %d    空载 %d\n理论发电 %d    实际发电 %d\n理论耗电 %d    实际耗电 %d"),
+        T("电线杆 %d    蒸汽机 %d    电灯 %d\n自动烹饪锅 %d    制造机 %d    电猫猫 %d\n伐木祭坛 %d    金块提取箱 %d    制冰机 %d\n蒸汽机    缺燃料 %d    满载 %d    半载 %d    空载 %d\n理论发电 %d    实际发电 %d\n理论耗电 %d    实际耗电 %d"),
         unpack(fields, 1, 17))..(extra~="" and "\n"..extra or "")
 end
 

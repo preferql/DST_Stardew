@@ -21,7 +21,7 @@ local secondary_atlases = {
         "wintersfeastfuel",
     },
 }
-local icon_atlas = {}
+local icon_atlas = {["svdpower_battery.tex"]="images/svdenergy.xml"}
 for atlas, icons in pairs(secondary_atlases) do
     for _, icon in ipairs(icons) do icon_atlas[icon .. ".tex"] = atlas end
 end
@@ -39,6 +39,7 @@ local function product(row)
     return {
         prefab = prefab,
         daily_limit = row[2],
+        pack = row.pack or 1,
         price = row[3],
         rarity = row[4],
         key = row[5] or prefab,
@@ -66,7 +67,7 @@ local function merchant(id, key, name, emblem, regular, unlockable, extras, only
         if not only_extras and def.random_by_key[entry.key] == nil then add_random(entry) end
     end
     if extras ~= nil then
-        def.random_unlock = #unlockable + 1
+        def.random_unlock = 5 -- reserved unlock level, independent of later offers
         def.catalog[#def.catalog + 1] = { random = true, unlock = def.random_unlock }
     end
     return def
@@ -155,25 +156,79 @@ local types = {
     }),
 }
 
-local rare_imports, imported = {}, {}
-for id = 1, 6 do
-    for _, entry in ipairs(types[id].random_goods) do
-        if entry.rarity >= 3 then
-            local key = string.format("%s_%d_%d_%d", entry.prefab, entry.rarity, entry.price, entry.daily_limit)
-            if not imported[key] then
-                rare_imports[#rare_imports + 1] = { entry.prefab, entry.daily_limit, entry.price * 10, entry.rarity, key }
-                imported[key] = true
-            end
-        end
-    end
-end
-types[8] = merchant(8, "special", T("特殊品商人"), "blueprint", {
+-- GPT keeps its original 60-coin rotation at cell 9. A separate catalog
+-- entry leaves that pool, Kimi's import price and existing stock keys intact.
+local builder_gears = product({"gears", 1, 120, 3})
+builder_gears.unlock = 6
+table.insert(types[1].catalog, builder_gears)
+
+-- Kimi's first nine cells are stable. New offers come after the original random cell.
+local special = merchant(8, "special", T("特殊品商人"), "blueprint", {
     {"svd_wanderer_unlock_stone", 1, 500, 2}, {"svd_territory_core", 1, 2000, 3},
     {"svd_farm_basic_sketch", 1, 500, 2}, {"svd_meatrack_sketch", 1, 2000, 4},
 }, {
     {"svd_wanderer_stall_permit", 1, 1000, 3}, {"svd_farm_advanced_sketch", 1, 3000, 4},
-    {"svd_reserved_one_sketch", 1, 5000, 4}, {"svd_reserved_two_sketch", 1, 5000, 4},
-}, rare_imports, true)
+    {"svd_sprinkler2_sketch", 1, 250, 3}, {"svd_rod_sketch", 1, 800, 4},
+}, {}, true)
+types[8]=special
+local function append_offer(row, level)
+    local offer=product(row)
+    offer.unlock=level
+    table.insert(special.catalog,offer)
+end
+append_offer({"svd_keg_sketch",1,800,3},6)
+append_offer({"svd_solar_sketch",1,600,4},7)
+append_offer({"svd_storage_sketch",1,400,3},8)
+append_offer({"svd_sprinkler1_sketch",1,80,2})
+
+-- Kimi's full catalog sets the price even before a permanent slot is unlocked.
+-- Keep the canonical product key so daily purchase records survive upgrades.
+-- Basis points per roll on standard stalls. Lottery tickets are independent.
+local chance = {
+    svd_farm_basic_sketch=100, svd_farm_advanced_sketch=25, svd_meatrack_sketch=25,
+    svd_sprinkler1_sketch=200, svd_sprinkler2_sketch=100, svd_rod_sketch=50,
+    svd_keg_sketch=125, svd_solar_sketch=50, svd_storage_sketch=75,
+    svdpower_battery=100,
+}
+local function add_specials(def)
+    local function add(offer)
+        offer.chance=assert(chance[offer.prefab])
+        assert(not def.random_by_key[offer.key], offer.key)
+        def.random_by_key[offer.key]=offer
+        table.insert(def.random_goods,offer)
+    end
+    for _,entry in ipairs(special.catalog) do
+        if entry.prefab and entry.prefab:match("_sketch$") then
+            -- Preserve each original quote. Distinct keys let the same item roll at either price.
+            local key=def.random_by_key[entry.prefab] and entry.prefab.."_half" or entry.prefab
+            add(product({entry.prefab,1,entry.price/2,entry.rarity,key}))
+        end
+    end
+    add(product({"svdpower_battery",1,60,3}))
+end
+local fixed_prices={}
+for _,item in ipairs(special.catalog) do
+    if item.prefab then fixed_prices[item.prefab]=item.price end
+end
+local imported={}
+for id=1,6 do
+    add_specials(types[id])
+    for _,entry in ipairs(types[id].random_goods) do
+        -- The discount pool already supplies a single copy of each Kimi plan.
+        if entry.rarity>=3 and (entry.chance or not entry.prefab:match("_sketch$")) then
+            local key=string.format("%s_%d_%d_%d",entry.prefab,entry.rarity,entry.price,entry.daily_limit)
+            if not imported[key] then
+                -- Keep the original offer key for saved rotations and daily stock.
+                local price=fixed_prices[entry.prefab] or entry.price*10
+                local v=product({entry.prefab,entry.daily_limit,price,entry.rarity,key})
+                v.imported=true
+                special.random_by_key[key]=v
+                table.insert(special.random_goods,v)
+                imported[key]=true
+            end
+        end
+    end
+end
 
 -- The beginner merchant's established save ID is not part of the stall pool.
 local wanderer_ids = { 1, 2, 3, 4, 5, 6, 8, 9 }
@@ -181,10 +236,16 @@ local rarity_weights = { 80, 15, 4, 1 }
 
 local function roll_random_product(def, excluded_prefab)
     local groups = { {}, {}, {}, {} }
+    local special_roll = def.id~=8 and def.random_unlock and math.random(10000) or nil
     for _, item in ipairs(def.random_goods) do
         if item.prefab ~= excluded_prefab then
-            local group = groups[item.rarity]
-            group[#group + 1] = item
+            if item.chance then
+                special_roll=special_roll-item.chance
+                if special_roll<=0 then return item end
+            else
+                local group = groups[item.rarity]
+                group[#group + 1] = item
+            end
         end
     end
     local weight = 0
@@ -201,6 +262,7 @@ local function roll_random_product(def, excluded_prefab)
     end
 end
 
+-- Retain the published lottery scope (types 1..8), one ticket per prefab.
 local lottery = { random_goods = {} }
 do
     local listed = {}
@@ -226,7 +288,8 @@ end
 local regular,random={},{}
 for _,r in ipairs(require("svdf_data").list) do
  if r.seed then
-  local row={r.seed,r.limit,r.price,r.tier}
+  -- Limits count seeds, while the price applies to the whole pack.
+  local row={r.seed,r.limit,r.price,r.tier,pack=r.pack}
   icon_atlas[r.seed..".tex"]="images/svdf.xml"
   table.insert(random,row)
   if not r.rare then table.insert(regular,row) end
@@ -236,8 +299,23 @@ local mm=merchant(9,"minimax",T("种子商人","Seed Merchant").." MiniMax","see
 types[9]=mm
 mm.random_unlock=5
 mm.catalog[#mm.catalog].unlock=5
+add_specials(mm)
 for j=1,4 do mm.catalog[4+j].unlock=j end
 
+-- Derive the actual number of stone slots per seller, without counting free rows.
+for _,def in ipairs(types) do
+    def.unlocks={}
+    def.max_unlock=0
+    for i,entry in ipairs(def.catalog) do
+        if entry.random then def.random_position=9 end
+        if entry.unlock then
+            assert(not def.unlocks[entry.unlock],def.key)
+            def.unlocks[entry.unlock]=entry
+            def.max_unlock=math.max(def.max_unlock,entry.unlock)
+        end
+    end
+    for level=1,def.max_unlock do assert(def.unlocks[level],def.key) end
+end
 return {
     types = types,
     beginner_id = 7,

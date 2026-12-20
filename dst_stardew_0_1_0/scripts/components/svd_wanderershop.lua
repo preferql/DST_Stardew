@@ -13,11 +13,8 @@ local Shop = Class(function(self, inst)
     self:GetRandomProduct()
     inst:WatchWorldState("cycles", function()
         self:ResetDailyPurchases()
-        local previous = self.random_prefab
         self:GetRandomProduct()
-        if previous ~= self.random_prefab or self.shop_type==9 then
-            inst:PushEvent("svd_wanderer_random_stock_changed", { prefab = self.random_prefab })
-        end
+        inst:PushEvent("svd_wanderer_random_stock_changed", { prefab = self.random_prefab })
     end)
 end)
 
@@ -53,6 +50,17 @@ function Shop:ResetDailyPurchases()
     end
 end
 
+function Shop:StockSummary()
+    self:ResetDailyPurchases()
+    local summary={}
+    local random=self:GetRandomProduct()
+    local current=random and require("svd_offer_text").Key(random,true)
+    for k,v in pairs(self.purchased_today) do
+        if k==current or not k:match("^random:") then summary[k]=v end
+    end
+    return require("json").encode(summary)
+end
+
 function Shop:GetDailyLimit(product)
     return product.daily_limit
 end
@@ -64,6 +72,8 @@ function Shop:Sync()
 end
 
 local data=require("svdf_data")
+local data_by_seed={}
+for _,r in ipairs(data.list) do if r.seed and not r.rare then data_by_seed[r.seed]=true end end
 function Shop:SeedStock()
  local season=TheWorld.state.season
  local stamp=tostring(self:GetDay())..season
@@ -110,33 +120,44 @@ function Shop:GetVisibleRandomOffer()
     return product ~= nil and product.key or ""
 end
 
-function Shop:RefreshRandomProduct(actor)
+function Shop:RefreshRandomProduct(actor, approved)
     local def = self:GetTypeDef()
     if not TheWorld.ismastersim or def.random_unlock == nil then return false end
-    if not self:IsOpen() then return false, T("商人正在休息") end
-    if self.unlock_count < def.random_unlock then return false, T("随机商品栏位需要解锁石") end
+    if not self:IsOpen() then return false, T("商人正在休息"), "rest" end
+    if self.unlock_count < def.random_unlock then return false, T("随机商品栏位需要解锁石"), "slot" end
+    local economy = TheWorld.components.svd_economy
+    if economy and economy.bridge and not approved then
+        local old,day=self.random_prefab,self:GetDay()
+        local ok=economy.bridge:pay(actor,Catalog.random_refresh_cost,function(paid)
+            if not paid or not actor:IsValid() or actor:HasTag("playerghost") or not self.inst:IsValid()
+                or not actor:IsNear(self.inst,6) or day~=self:GetDay() or self.random_prefab~=old then return false end
+            local done,_,key,value=self:RefreshRandomProduct(actor,true)
+            require("svd_notice").Send(actor,key or "no_stock",value)
+            return done
+        end)
+        return ok,nil,"pending"
+    end
     local next_product = Catalog.RollRandomProduct(def, self:GetRandomProduct().prefab)
     if next_product == nil then return false end
-    local economy = TheWorld.components.svd_economy
-    if economy == nil or not economy:SpendCoins(Catalog.random_refresh_cost, actor) then return false, T("金币不足") end
+    if economy == nil or not approved and not economy:SpendCoins(Catalog.random_refresh_cost, actor) then return false, T("金币不足"), "need50" end
     self.random_prefab = next_product.key
     self:Sync()
     self.inst:PushEvent("svd_wanderer_random_stock_changed", { prefab = next_product.prefab })
-    return true, T("随机商品：") .. (STRINGS.NAMES[string.upper(next_product.prefab)] or next_product.prefab)
+    return true, T("随机商品：") .. (STRINGS.NAMES[string.upper(next_product.prefab)] or next_product.prefab), "stock", next_product.prefab
 end
 
 function Shop:GetUnlockableCount()
-    local n = 0
-    for _, e in ipairs(self:GetTypeDef().catalog) do if e.unlock ~= nil then n = n + 1 end end
-    return n
+    return self:GetTypeDef().max_unlock
 end
 
 function Shop:GetNextUnlock()
+    if self.unlock_count>=self:GetUnlockableCount() then return nil end
     if self.shop_type==9 and self.unlock_count<4 then
         local key=self:SeedStock()[self.unlock_count+4]
         if key then return self:GetCatalogOffer(key,false) end
+        return {seasonal=true}
     end
-    for _, e in ipairs(self:GetTypeDef().catalog) do if e.unlock == self.unlock_count + 1 then return e end end
+    return self:GetTypeDef().unlocks[self.unlock_count+1]
 end
 
 function Shop:CanUnlockNext()
@@ -161,37 +182,43 @@ function Shop:GetCatalogOffer(key, random)
     end
 end
 
-function Shop:GetPurchaseStatus(key, random, doer)
+function Shop:GetPurchaseStatus(key, random, doer, approved)
     if not self:IsOpen() then return false, "closed" end
     local product, unlock = self:GetCatalogOffer(key, random)
     if product == nil then return false, "unavailable" end
     if unlock ~= nil and self.unlock_count < unlock then return false, "locked" end
     if random and self:GetRandomProduct().key ~= key then return false, "rotated" end
     self:ResetDailyPurchases()
-    local stock_key = random and ("random:" .. key) or key
-    if (self.purchased_today[stock_key] or 0) >= self:GetDailyLimit(product) then return false, "limit" end
+    local stock_key = require("svd_offer_text").Key(product, random)
+    if (self.purchased_today[stock_key] or 0) + product.pack > self:GetDailyLimit(product) then return false, "limit" end
     local economy = TheWorld.components.svd_economy
-    if economy == nil or economy:GetCoins(doer) < product.price then return false, "coins" end
+    if economy == nil or not approved and economy:GetCoins(doer) < product.price then return false, "coins" end
     return true, product, stock_key
 end
 
-function Shop:Purchase(doer, key, random, requested)
+function Shop:Purchase(doer, key, random, requested, approved)
     if not TheWorld.ismastersim or doer == nil or not doer:IsValid() then return false, "invalid" end
-    local ok, item_or_reason, stock_key = self:GetPurchaseStatus(key, random, doer)
+    local ok, item_or_reason, stock_key = self:GetPurchaseStatus(key, random, doer, approved)
     if not ok then
-        local message = item_or_reason == "locked" and T("你需要解锁石")
-            or item_or_reason == "coins" and T("金币不足")
-            or item_or_reason == "closed" and T("商人现在不营业")
-            or item_or_reason == "rotated" and T("随机商品已刷新")
-            or item_or_reason == "limit" and T("今日限购数量已用完")
-            or nil
-        if message ~= nil and doer.components.talker ~= nil then doer.components.talker:Say(message) end
+        require("svd_notice").Send(doer, item_or_reason)
         return false, item_or_reason
     end
     local entry, economy = item_or_reason, TheWorld.components.svd_economy
     local purchased = self.purchased_today[stock_key] or 0
-    local available = math.min(self:GetDailyLimit(entry) - purchased, math.floor(economy:GetCoins(doer) / entry.price))
-    local count = math.min(requested == 10 and 10 or 1, available)
+    -- Stock and saves always count individual items, including old single-seed purchases.
+    local remaining = math.floor((self:GetDailyLimit(entry) - purchased) / entry.pack)
+    local packs = math.min(requested == 10 and 10 or 1, remaining, math.floor((approved or economy:GetCoins(doer)) / entry.price))
+    local price=entry.price*packs
+    if approved and price~=approved then return false,"changed" end
+    if economy.bridge and not approved then
+        local day=self:GetDay()
+        return economy.bridge:pay(doer,price,function(paid)
+            if not paid or not doer:IsValid() or doer:HasTag("playerghost") or not self.inst:IsValid()
+                or self:GetDay()~=day or not doer:IsNear(self.inst._svd_wanderer_npc or self.inst,6) then return false end
+            return self:Purchase(doer,key,random,requested,price)
+        end)
+    end
+    local count = packs * entry.pack
     local items = {}
     for _ = 1, count do
         local item = SpawnPrefab(entry.prefab)
@@ -201,11 +228,12 @@ function Shop:Purchase(doer, key, random, requested)
         end
         items[#items + 1] = item
     end
-    if not economy:SpendCoins(entry.price * count, doer) then
+    if not approved and not economy:SpendCoins(price, doer) then
         for _, item in ipairs(items) do item:Remove() end
         return false, "coins"
     end
     self.purchased_today[stock_key] = purchased + count
+    self.inst:PushEvent("svd_wanderer_count_changed")
     local inventory = doer.components.inventory
     local x, y, z = doer.Transform:GetWorldPosition()
     for _, item in ipairs(items) do
@@ -225,8 +253,8 @@ function Shop:AcceptUnlockStone(giver)
     local economy = TheWorld.components.svd_economy
     if ok and economy ~= nil then economy:RecordQuestEvent(giver, "unlock_stall", self.inst) end
     if ok and giver ~= nil and giver.components.talker ~= nil then
-        local name = entry.random and T("随机商品栏位") or (STRINGS.NAMES[string.upper(entry.prefab)] or entry.prefab)
-        giver.components.talker:Say(T("已解锁新商品：") .. name)
+        local item = self.shop_type==9 and self.unlock_count<=4 and "seasonal" or entry.random and "random" or entry.prefab
+        require("svd_notice").Send(giver, "unlocked", item)
     end
     return ok, entry
 end
@@ -234,8 +262,12 @@ end
 function Shop:GetDescription()
     local def = self:GetTypeDef()
     local next_entry = self:GetNextUnlock()
-    local next_name = next_entry == nil and T("全部商品已解锁") or (next_entry.random and T("随机商品栏位") or (STRINGS.NAMES[string.upper(next_entry.prefab)] or next_entry.prefab))
-    if self.shop_type==9 and self.unlock_count<4 then next_name=T("当季种子栏","Seasonal seed slot") end
+    local next_name = T("全部商品已解锁")
+    if self.shop_type==9 and self.unlock_count<4 then
+        next_name=T("当季种子栏位","Seasonal seed slot")
+    elseif next_entry then
+        next_name=next_entry.random and T("随机商品栏位") or (STRINGS.NAMES[string.upper(next_entry.prefab)] or next_entry.prefab)
+    end
     local description = string.format(T("%s。左键点击商人打开商品栏。给予解锁石按序解锁（%d/%d，下一项：%s）。"),
         def.name, self.unlock_count, self:GetUnlockableCount(), next_name)
     if def.random_unlock ~= nil and self.unlock_count >= def.random_unlock then
@@ -252,12 +284,41 @@ function Shop:OnSave()
         purchase_day = self.purchase_day, purchased_today = self.purchased_today }
 end
 
+-- Kimi used source rarity and price in the saved key before the plan pool changed.
+-- Map only the three removed keys. Fixed slots and other stalls keep their own counts.
+local legacy_kimi = {
+    svd_farm_advanced_sketch_3_540_1 = "svd_farm_advanced_sketch",
+    svd_meatrack_sketch_3_540_1 = "svd_meatrack_sketch",
+    svd_meatrack_sketch_4_540_1 = "svd_meatrack_sketch",
+}
+
+local function restore_kimi_plans(self)
+    local counts = self.purchased_today
+    for old, prefab in pairs(legacy_kimi) do
+        local n = counts["random:" .. old]
+        if type(n) == "number" then
+            local key = "random:" .. prefab
+            counts[key] = math.max(counts[key] or 0, n)
+            counts["random:" .. old] = nil
+        end
+    end
+    local current = legacy_kimi[self.random_prefab]
+    if current then
+        for _, offer in ipairs(self:GetTypeDef().random_goods) do
+            if offer.prefab == current then
+                self.random_prefab = offer.key
+                return
+            end
+        end
+    end
+end
+
 function Shop:OnLoad(data)
     if data == nil then return end
     if data.seed_stock then
         local valid=true
         for _,key in ipairs(data.seed_stock) do
-            if not Catalog.types[9].random_by_key[key] then valid=false break end
+            if not data_by_seed[key] then valid=false break end
         end
         if valid then self.seed_stamp,self.seed_stock=data.seed_stamp,data.seed_stock end
     end
@@ -267,7 +328,7 @@ function Shop:OnLoad(data)
             self.shop_type = data.shop_type
         end
         if type(data.unlock_count) == "number" then
-            local unlocked = data.version < 4 and data.unlock_count == 4 and self:GetUnlockableCount() or data.unlock_count
+            local unlocked = data.version < 4 and data.unlock_count == 4 and self:GetTypeDef().random_unlock or data.unlock_count
             self.unlock_count = math.max(0, math.min(self:GetUnlockableCount(), math.floor(unlocked)))
         end
         self.random_day = type(data.random_day) == "number" and data.random_day or -1
@@ -277,7 +338,8 @@ function Shop:OnLoad(data)
             self.purchased_today = type(data.purchased_today) == "table" and data.purchased_today or {}
         end
     end
-    if self.shop_type==9 and not self:GetTypeDef().random_by_key[self.random_prefab] then self:GetRandomProduct() end
+    if self.shop_type == 8 then restore_kimi_plans(self) end
+    if self:GetTypeDef().random_unlock and not self:GetTypeDef().random_by_key[self.random_prefab] then self:GetRandomProduct() end
     self:Sync()
 end
 

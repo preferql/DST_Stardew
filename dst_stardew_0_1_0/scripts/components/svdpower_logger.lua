@@ -1,5 +1,6 @@
 local T = require("svd_locale").Text
 local Cargo = require("svdrail_cargo")
+local Shelter = require("svd_shelter")
 
 local RADIUS = 1.2 * TUNING.FIRE_DETECTOR_RANGE
 local REACH = 1.7
@@ -64,6 +65,18 @@ function Logger:IsImmediateComplete()
     return self.mode == IMMEDIATE and self.batch == nil
 end
 
+function Logger:GetStatus()
+    if self.paused then return T("已暂停") end
+    if self.returning then
+        return self.inst.components.container:IsFull() and T("祭坛已满") or T("正在返回卸货")
+    end
+    if self:IsImmediateComplete() then return T("本轮已完成") end
+    if not self.powered then return T("缺少电力") end
+    if self.inst.components.container:IsFull() then return T("祭坛已满") end
+    if self.worker == nil then return T("等待作业") end
+    return self.waiting and T("蒂蒂待命") or T("蒂蒂在岗")
+end
+
 function Logger:Toggle(index)
     if LOGGING_OPTIONS[index] == nil then return false end
     if index == REPLANT then
@@ -100,13 +113,27 @@ function Logger:OnRemoveFromEntity()
     self:RemoveWorker(true)
 end
 
+local function rest_point(inst)
+    local x, y, z = inst.Transform:GetWorldPosition()
+    for i = 0, 7 do
+        local angle = i * math.pi / 4
+        local px, pz = x - 2.8*math.cos(angle), z + 2.8*math.sin(angle)
+        if TheWorld.Map:IsPassableAtPoint(px, y, pz) and not TheWorld.Map:IsGroundTargetBlocked(Vector3(px, y, pz)) then
+            return Vector3(px, y, pz)
+        end
+    end
+    return inst:GetPosition()
+end
+
 function Logger:SpawnWorker()
+    if self.worker ~= nil and self.worker:IsValid() then return self.worker end
     local worker = SpawnPrefab("svdrail_work_turkey")
     if worker == nil then return end
     self.worker = worker
-    local x, y, z = self.inst.Transform:GetWorldPosition()
-    worker.Transform:SetPosition(x - 1, y, z)
+    self.rest_point = rest_point(self.inst)
+    worker.Transform:SetPosition(self.rest_point:Get())
     worker:ListenForEvent("death", function()
+        Shelter.Reset(self)
         if self.worker == worker then self.worker = nil end
         self.returning = nil
         self.next_search = GetTime() + 3
@@ -191,16 +218,45 @@ function Logger:FindLoot(now, only_drops)
 end
 
 function Logger:ReturnHome(worker, storage)
-    self.returning = true
     local loco, carried = worker.components.locomotor, worker.components.container
-    if worker:GetDistanceSqToInst(self.inst) > REACH^2 then
-        loco:GoToPoint(self.inst:GetPosition(), nil, false)
-        return
+    if not carried:IsEmpty() then
+        self.waiting = nil
+        self.returning = true
+        if self.sheltered then
+            if storage:IsFull() and #Cargo.Plan(Cargo.Manifest(carried), storage, true)==0 then return end
+            if Shelter.Wake(self,worker) then return end
+        end
+        if worker:GetDistanceSqToInst(self.inst) > REACH^2 then
+            loco:GoToPoint(self.inst:GetPosition(), nil, false)
+            return
+        end
+        loco:Stop()
+        local plan = Cargo.Plan(Cargo.Manifest(carried), storage, true)
+        if #plan > 0 and Cargo.Move(carried, storage, plan) then
+            self.shelter_since=nil
+            worker:FacePoint(self.inst:GetPosition())
+            worker.sg:GoToState("gesture", "drop")
+            return
+        end
+        -- A full altar must never discard the contents of Titi's pack.
+        if not carried:IsEmpty() then
+            Shelter.Rest(self,worker,storage:IsFull())
+            return
+        end
     end
-    loco:Stop()
-    Cargo.Move(carried, storage, Cargo.Plan(Cargo.Manifest(carried), storage, true))
-    if carried:IsEmpty() then self:RemoveWorker(false) end
+    self.returning = nil
+    if Shelter.Rest(self,worker,storage:IsFull() or Shelter.Wet()) then return end
+    local home = self.rest_point
+    local distance = worker:GetDistanceSqToInst(self.inst)
+    if (distance > 3.6^2 or distance < 2.1^2) and worker:GetDistanceSqToPoint(home:Get()) > .8^2 then
+        self.waiting = nil
+        loco:GoToPoint(home, nil, false)
+    else
+        self.waiting = true
+        if worker.sg:HasStateTag("moving") or loco:WantsToMoveForward() then loco:Stop() end
+    end
 end
+
 
 function Logger:WorkTree(tree, worker, digging)
     local function on_loot(_, data)
@@ -271,10 +327,15 @@ function Logger:Work()
     local storage = self.inst.components.container
     local worker = self.worker
     if worker ~= nil and not worker:IsValid() then self.worker, worker = nil, nil end
-    if self.paused then return end
+    if self.paused then
+        if worker and self.sheltered and not storage:IsFull() and not Shelter.Wet() then Shelter.Wake(self,worker) end
+        self.shelter_since=nil
+        return
+    end
+    if worker==nil and (storage:IsFull() or Shelter.Wet()) then worker=self:SpawnWorker() end
 
     if worker ~= nil and (worker.sg:HasStateTag("busy") or worker.components.container:IsOpen()) then
-        if worker.components.container:IsOpen() then worker.components.locomotor:Stop() end
+        if worker.components.container:IsOpen() then worker.components.locomotor:Stop() self.shelter_since=nil end
         return
     end
     if self:IsImmediateComplete() then
@@ -303,8 +364,10 @@ function Logger:Work()
         if worker ~= nil then self:ReturnHome(worker, storage) end
         return
     end
+    self.waiting = nil
     worker = worker or self:SpawnWorker()
     if worker == nil then return end
+    if Shelter.Wake(self,worker) then return end
     local position = loot ~= nil and loot:GetPosition() or self.plant ~= nil and Vector3(self.plant.x, 0, self.plant.z)
         or tree:GetPosition()
     local loco = worker.components.locomotor
@@ -314,7 +377,11 @@ function Logger:Work()
     end
     loco:Stop()
     if loot ~= nil then
-        worker.components.container:GiveItem(loot, nil, nil, false)
+        worker:FacePoint(position)
+        if worker.components.container:GiveItem(loot, nil, nil, false) then
+            worker.sg:GoToState("gesture", "take")
+            worker.SoundEmitter:PlaySound("dontstarve/wilson/pickup_wood")
+        end
         self.loot[loot] = nil
         if self.loose == loot then self.loose = nil end
         self.next_loot_search = nil
@@ -322,14 +389,15 @@ function Logger:Work()
         self:Plant(worker, storage)
     else
         worker:FacePoint(position)
-        worker.sg:GoToState("svdrail_harvest", function()
+        worker.sg:GoToState("svdrail_harvest", { digging = digging, action = function()
             if self.powered and not self.paused and not storage:IsFull() and not worker.components.container:IsFull()
                 and not worker.components.container:IsOpen()
                 and (digging and self.chopped and can_work(tree, ACTIONS.DIG)
                     or not digging and self:CanChop(tree)) then
+                worker.SoundEmitter:PlaySound(digging and "dontstarve/wilson/dig" or "dontstarve/impacts/impact_wood_wall_dull")
                 self:WorkTree(tree, worker, digging)
             end
-        end)
+        end })
     end
 end
 
@@ -357,7 +425,8 @@ function Logger:OnSave()
         end
     end
     local worker = self.worker
-    if worker ~= nil and worker:IsValid() and not worker.components.container:IsEmpty() then
+    data.has_worker = worker ~= nil and worker:IsValid() or nil
+    if data.has_worker and not worker.components.container:IsEmpty() then
         local held, item_refs = worker.components.container:OnSave()
         data.held = held
         for _, guid in ipairs(item_refs or {}) do refs[#refs + 1] = guid end
@@ -383,9 +452,9 @@ function Logger:LoadPostPass(newents, data)
     for _, guid in ipairs(data.loot or {}) do
         if newents[guid] ~= nil then self.loot[newents[guid].entity] = true end
     end
-    if data.held ~= nil then
+    if data.has_worker or data.held ~= nil then
         local worker = self:SpawnWorker()
-        if worker ~= nil then
+        if worker ~= nil and data.held ~= nil then
             worker.components.container:OnLoad(data.held, newents)
             self.returning = true
         end

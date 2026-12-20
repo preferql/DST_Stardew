@@ -2,6 +2,10 @@
 -- Groups below one coin stay in the bin. Sold fractions carry over.
 local unit_prices = {
     heatrock=.5, svdpower_battery=2,
+    -- 10% of the lowest shop quote. Iridium uses the last 400-coin offer before retirement.
+    svd_sprinkler1_sketch=4, svd_sprinkler2_sketch=12.5, svd_sprinkler3_sketch=40,
+    svd_keg_sketch=40, svd_rod_sketch=40, svd_solar_sketch=30, svd_storage_sketch=20,
+    svd_reserved_one_sketch=12.5, svd_reserved_two_sketch=40,
     svd_farm_basic_sketch=10,
     svd_wanderer_unlock_stone=20,
     svd_wanderer_stall_permit=40,
@@ -254,6 +258,12 @@ local unit_prices = {
     mole=2
 }
 for _,r in ipairs(require("svdf_data").list) do if not r.native and r.sale>0 then unit_prices[r.id]=r.sale end if r.out and r.bottle>0 then unit_prices[r.out]=r.bottle end end
+local Farming=require("svd_farming_rules")
+for _,r in ipairs(require("svdf_data").list) do
+    if r.seed and r.sale>0 then
+        for g,k in ipairs(Farming.mult) do unit_prices[Farming.Id(r.id,g)]=r.sale*k end
+    end
+end
 local prices = {}
 for prefab, price in pairs(unit_prices) do
     prices[prefab] = { quantity = 1, coins = price }

@@ -1,5 +1,6 @@
 local T = require("svd_locale").Text
 local Cargo = require("svdrail_cargo")
+local Shelter = require("svd_shelter")
 local Logistics = require("svd_logistics")
 local CropSeeds = require("svd_crop_seeds")
 
@@ -30,7 +31,10 @@ local harvester = Class(function(self, inst)
         if not self.dead then self:SpawnWorker() end
     end)
     self.inst:ListenForEvent("onremove", function()
-        if self.worker ~= nil and self.worker:IsValid() then self.worker:Remove() end
+        if self.worker ~= nil and self.worker:IsValid() then
+            self.worker.components.container:DropEverything()
+            self.worker:Remove()
+        end
     end)
 end)
 
@@ -81,6 +85,7 @@ function harvester:SpawnWorker()
     worker:DoPeriodicTask(.5, function() self:Work() end)
     worker:ListenForEvent("death", function()
         self.dead = true
+        Shelter.Reset(self)
         self.target = nil
         self.worker = nil
         worker:DoTaskInTime(2, worker.Remove)
@@ -90,6 +95,7 @@ end
 function harvester:Revive()
     if not self.dead then return end
     self.dead = false
+    Shelter.Reset(self)
     self:SpawnWorker()
 end
 
@@ -282,6 +288,7 @@ function harvester:Work()
     if worker == nil or not worker:IsValid() or worker.components.health:IsDead() or worker.sg:HasStateTag("busy") then return end
     local loco = worker.components.locomotor
     if worker.components.container:IsOpen() then
+        self.shelter_since=nil
         loco:Stop()
         return
     end
@@ -293,6 +300,11 @@ function harvester:Work()
     end
     if carrying and not self.fertilizing then
         self.idle_since = nil
+        local storage=self.inst.components.container
+        if Shelter.Wet() and storage:IsFull() and worker:GetDistanceSqToInst(self.inst)<=1.7^2
+            and #Cargo.Plan(Cargo.Manifest(worker.components.container),storage,true)==0 then
+            if Shelter.Rest(self,worker,true) then return end
+        elseif Shelter.Wake(self,worker) then return end
         if wake_for_work(worker) then return end
         if worker:GetDistanceSqToInst(self.inst) > 1.7^2 then
             walk_to(worker, self.inst:GetPosition())
@@ -311,6 +323,7 @@ function harvester:Work()
     end
     local target = self.target
     if target == nil then
+        if Shelter.Rest(self,worker,Shelter.Wet()) then return end
         local rest_point = self.rest_point
         if rest_point ~= nil and worker:GetDistanceSqToPoint(rest_point:Get()) > .7^2 then
             self.idle_since = nil
@@ -325,6 +338,7 @@ function harvester:Work()
         return
     end
     self.idle_since = nil
+    if Shelter.Wake(self,worker) then return end
     if wake_for_work(worker) then return end
     if worker:GetDistanceSqToInst(target) > 1.3^2 then
         walk_to(worker, target:GetPosition())

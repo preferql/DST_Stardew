@@ -1,5 +1,6 @@
 local T = require("svd_locale").Text
 local Logistics = require("svd_logistics")
+local Daily = require("svdf_daily")
 local QuestDisplay = require("svd_quest_display")
 local BERRY_BUSHES = { berrybush = true, berrybush2 = true, berrybush_juicy = true }
 
@@ -24,18 +25,22 @@ local read_scroll = AddAction("SVD_READ_QUEST_SCROLL", T("检查"), function(act
     local ledger = economy()
     if invitem == nil or ledger == nil or reader == nil or reader:HasTag("playerghost")
         or invitem:GetGrandOwner() ~= reader or reader.components.talker == nil then return false end
-    local lines = QuestDisplay.GetScrollLines(ledger, reader)
-    local page = (reader._svd_scroll_page or 0) % #lines + 1
+    local snapshot = QuestDisplay.GetSnapshot(ledger, reader)
+    local page = (reader._svd_scroll_page or 0) % 4 + 1
     reader._svd_scroll_page = page
-    reader.components.talker:Say(lines[page].message, lines[page].duration, true)
+    require("svd_notice").Send(reader, "scroll", require("json").encode(snapshot), page)
     return true
 end)
 read_scroll.rmb = true
 AddStategraphActionHandler("wilson", ActionHandler(read_scroll, "doshortaction"))
 AddStategraphActionHandler("wilson_client", ActionHandler(read_scroll, "doshortaction"))
 AddComponentAction("INVENTORY", "inventoryitem", function(inst, doer, actions, right)
-    if right ~= false and inst.prefab == scroll and not doer:HasTag("playerghost") then
+    -- DST stores just one inventoryitem handler per mod and action type.
+    if right == false or doer:HasTag("playerghost") then return end
+    if inst.prefab == scroll then
         actions[#actions + 1] = read_scroll
+    elseif inst.prefab == "svd_keg_voucher" then
+        actions[#actions + 1] = GLOBAL.ACTIONS.SVD_REDEEM_KEG
     end
 end)
 
@@ -76,7 +81,10 @@ AddPlayerPostInit(function(player)
         local target = data ~= nil and data.target or nil
         local ledger = economy()
         if target == nil or ledger == nil then return end
-        if data.action == ACTIONS.CHOP and target:HasTag("tree") then
+        if data.action == ACTIONS.HAMMER and Daily.is_giant(target) then
+            -- The broken crop is removed before finishedwork. Deliver overflow at the player.
+            ledger:RecordQuestEvent(actor, Daily.giant_event, actor)
+        elseif data.action == ACTIONS.CHOP and target:HasTag("tree") then
             ledger:RecordQuestEvent(actor, "chop_tree", target)
             if target._svd_torch_lighter ~= nil
                 and (not ledger.personal_coins_enabled or target._svd_torch_lighter == actor.userid) then
@@ -183,7 +191,12 @@ local function track_farm_action(action)
             if action==ACTIONS.HARVEST and obj.components.stewer then event="svdf_cook"
             elseif obj:HasTag("farm_plant") or obj.components.crop then event="svdf_harvest" end
         end
+        local native=event=="svdf_harvest" and obj:HasTag("farm_plant") and obj.plant_def
+            and not obj:HasTag("farm_plant_killjoy") and obj.components.growable
+            and obj.components.growable:GetCurrentStageData().name=="full"
         local ok,why=original(act,...)
+        local skill=ok and native and act.doer and act.doer.components.svd_farming
+        if skill then skill:Harvest("native") end
         if ok and event and act.doer then record(act.doer,event,act.doer) end
         return ok,why
     end

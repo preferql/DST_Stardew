@@ -62,7 +62,7 @@ containers.svdpower_turkey = electric_turkey
 if not GLOBAL.TheNet:IsDedicated() then
     local sample_hint = Transfer.SAMPLE_HINT
     local hint_text = {
-        [sample_hint.OLD_CARGO] = T("请取出火鸡身上“%s”以外的货物"),
+        [sample_hint.OLD_CARGO] = T("请取出猫猫身上“%s”以外的货物"),
         [sample_hint.NO_MATCH] = T("取货箱里没有“%s”"),
         [sample_hint.REJECTED] = T("存货箱无法存放“%s”"),
     }
@@ -135,7 +135,10 @@ AddMinimapAtlas(ATLAS)
 AddMinimapAtlas(EXTRACTOR_ATLAS)
 
 AddPrefabPostInit("world", function(world)
-    if world.ismastersim then world:AddComponent("svdpower_world") end
+    if world.ismastersim then
+        world:AddComponent("svdpower_world")
+        require("svd_rod_priority")(world)
+    end
 end)
 
 -- Vanilla flingos display their own coverage during nearby placement previews.
@@ -260,7 +263,8 @@ local function recipe(kind, name, desc, ingredients, spacing, test, atlas)
     STRINGS.NAMES[string.upper(prefab)] = name
     STRINGS.RECIPE_DESC[string.upper(prefab)] = desc
     RegisterInventoryItemAtlas(atlas, prefab .. ".tex")
-    AddRecipe2(prefab, ingredients, TECH.SCIENCE_TWO, {
+    local gated = kind=="rod" or kind=="solar" or kind=="storage"
+    AddRecipe2(prefab, ingredients, gated and TECH.LOST or TECH.SCIENCE_TWO, {
         atlas = atlas, image = prefab .. ".tex", min_spacing = spacing, testfn = test,
         placer = spacing ~= nil and prefab .. "_placer" or nil,
     }, { kind == "turkey" and "TOOLS" or "STRUCTURES" })
@@ -320,7 +324,7 @@ recipe("ice_maker", T("制冰机"), T("消耗2电1金块，满1天产出10冰"),
 recipe("logging_altar", T("伐木祭坛"), T("耗电2，会砍伐并回收物品，可设置自动补种。"), {
     Ingredient("boards", 4), Ingredient("cutstone", 2), Ingredient("transistor", 2), Ingredient("axe", 1),
 }, 1.35)
-recipe("turkey", T("电动搬运火鸡"), T("耗电1，内部筛选格有物品时筛选搬运"), {
+recipe("turkey", T("电猫猫"), T("耗电1，内部筛选格有物品时筛选搬运"), {
     Ingredient("gears", 1), Ingredient("transistor", 2), Ingredient("feather_robin", 3),
 })
 STRINGS.NAMES.SVDPOWER_GOLD_EXTRACTOR = T("自动金块提取箱")

@@ -147,24 +147,6 @@ container_params.svdrail_work_turkey = container_params.treasurechest
 container_params.svd_mint_worker = container_params.treasurechest
 container_params.svdrail_freight_cart = container_params.treasurechest
 
-AddStategraphState("perd", State{
-    name = "svdrail_harvest",
-    tags = { "busy" },
-    onenter = function(inst, harvest)
-        inst.Physics:Stop()
-        inst.AnimState:PlayAnimation("take")
-        inst.sg.statemem.harvest = harvest
-        inst.sg:SetTimeout(.9)
-    end,
-    timeline = {
-        TimeEvent(9 * FRAMES, function(inst)
-            if inst.sg.statemem.harvest ~= nil then inst.sg.statemem.harvest() end
-        end),
-    },
-    ontimeout = function(inst) inst.sg:GoToState("idle") end,
-    events = { EventHandler("animover", function(inst) inst.sg:GoToState("idle") end) },
-})
-
 local function recipe(prefab, name, description, ingredients, spacing, test)
     STRINGS.NAMES[string.upper(prefab)] = name
     STRINGS.RECIPE_DESC[string.upper(prefab)] = description
@@ -238,7 +220,7 @@ for _, def in ipairs(track_recipes) do
     item_recipe(prefab .. "_item", def[2], def[3], ingredients, prefab, 6, "STRUCTURES")
 end
 STRINGS.NAMES.SVDRAIL_FREIGHT_CART = T("货运矿车")
-STRINGS.NAMES.SVDRAIL_WORK_TURKEY = T("工作火鸡")
+STRINGS.NAMES.SVDRAIL_WORK_TURKEY = T("蒂蒂")
 STRINGS.NAMES.SVD_MINT_WORKER = T("薄荷")
 
 for prefab in pairs(Cargo.BoxPrefabs) do
@@ -349,15 +331,15 @@ local function push_panel(player, target, mode, page, message, open, remote)
         local logger = target.components.svdpower_logger
         data.kind, data.name = "logging_altar", T("伐木祭坛")
         data.box = Cargo.BoxStatus(target.components.container)
-        data.status = logger.paused and T("已暂停") or logger:IsImmediateComplete() and
-            (logger.worker ~= nil and T("正在返回卸货") or T("本轮已完成")) or not logger.powered and T("缺少电力")
-            or logger.worker ~= nil and T("工作火鸡在岗") or T("等待作业")
+        data.status = logger:GetStatus()
         data.options = logger:GetOptions()
+        table.insert(data.options,{name=T("工作范围","Work range"),toggle=true,enabled=target.components.svd_workring:Enabled()})
     elseif worker ~= nil then
         data.kind, data.name = "altar", T("采摘祭坛")
         data.box = Cargo.BoxStatus(target.components.container)
         data.status = worker.dead and T("薄荷已死亡，可给予红宝石重新召唤") or T("薄荷在岗")
         data.options = worker:GetOptions()
+        table.insert(data.options,{name=T("工作范围","Work range"),toggle=true,enabled=target.components.svd_workring:Enabled()})
     else
         data.kind, data.name = "control", T("铁路总控站")
         local track = target:GetControlledTrack()
@@ -419,7 +401,12 @@ local function command(player, target_id, operation, argument, page, remote_id)
             mode = operation
         end
     elseif altar ~= nil and operation == "toggle" and type(argument) == "number" then
-        altar:Toggle(argument)
+        local ring=target.components.svd_workring
+        if ring and argument==#altar:GetOptions()+1 then
+            ring:Set(not ring:Enabled())
+        else
+            altar:Toggle(argument)
+        end
     end
     push_panel(player, target, mode, type(page) == "number" and page or 1, message, nil, remote)
 end

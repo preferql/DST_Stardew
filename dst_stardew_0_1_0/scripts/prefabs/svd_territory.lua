@@ -110,6 +110,7 @@ local function stonefn()
     inst.Light:Enable(false)
     inst.MiniMapEntity:SetIcon("svd_territory_stone.tex")
     inst:AddTag("structure"); inst:AddTag("svd_territory_stone")
+    inst:SetInherentSceneAltAction(ACTIONS.SVD_TERRITORY_RANGE)
     inst.entity:SetPristine()
     if not TheWorld.ismastersim then return inst end
     inst:AddComponent("inspectable")
@@ -127,16 +128,21 @@ local function stonefn()
     end
     inst:ListenForEvent("onbuilt", spawn_merchants)
     inst.OnLoad = function(stone, data)
+        stone._svd_hidden = data and data.hidden
         stone._svd_beginner_stock = data ~= nil and data.beginner_stock or nil
     end
     inst.OnSave = function(stone, data)
         local merchant = stone._svd_beginner_npc
+        data.hidden = stone._svd_hidden
         data.beginner_stock = merchant ~= nil and merchant:IsValid() and merchant.components.svd_wanderershop:OnSave()
             or stone._svd_beginner_stock
     end
-    inst:DoTaskInTime(0, function(stone)
-        if not stone:IsValid() then return end
-        spawn_merchants(stone)
+    local function render(stone)
+        for _,marker in ipairs(markers) do
+            if marker:IsValid() then marker:Remove() end
+        end
+        markers={}
+        if stone._svd_hidden then return end
         local x, y, z = stone.Transform:GetWorldPosition()
         for i = 0, MARKER_COUNT - 1 do
             local angle = i * 2 * math.pi / MARKER_COUNT
@@ -146,6 +152,15 @@ local function stonefn()
                 markers[#markers + 1] = marker
             end
         end
+    end
+    inst.SvdToggleBorder=function(stone)
+        stone._svd_hidden=not stone._svd_hidden
+        render(stone)
+    end
+    inst:DoTaskInTime(0,function(stone)
+        if not stone:IsValid() then return end
+        spawn_merchants(stone)
+        render(stone)
     end)
     inst:ListenForEvent("onremove", function(stone)
         stone._svd_removing = true

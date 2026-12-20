@@ -321,30 +321,40 @@ local function ice_maker()
 end
 
 local function logging_altar()
-    local inst = base("logging_altar", "svdrail_harvest_altar")
-    inst.AnimState:SetMultColour(.82, .94, 1, 1)
+    local inst = base("logging_altar", "svdpower_logging_altar")
+    require("svd_workring").Attach(inst,require("components/svdpower_logger").RADIUS)
     inst:AddTag("chest")
     inst:AddTag("svdrail_panel")
     inst:SetInherentSceneAction(ACTIONS.RUMMAGE)
     inst:SetInherentSceneAltAction(ACTIONS.SVDRAIL_PANEL)
     MakeObstaclePhysics(inst, .55)
     inst.entity:SetPristine()
-    local mark = Marks.Attach(inst, "svdpower_bolt", "body", 0, -113, .19)
-    Marks.Power(inst, 0, nil, mark)
     if not TheWorld.ismastersim then return inst end
     structure(inst)
     inst:AddComponent("container")
     inst.components.container:WidgetSetup("svdpower_logging_altar")
+    inst:AddComponent("svd_workring")
     inst:AddComponent("svdpower_logger")
     local logger = inst.components.svdpower_logger
     inst.SvdWantsPower = function() return logger:WantsPower() end
     inst.SvdIsPaused = function() return logger.paused end
-    inst.SvdSetPowered = function(_, powered) logger.powered = powered end
+    local Shelter = require("svd_shelter")
+    Shelter.Attach(inst)
+    inst.SvdSetPowered = function(i, powered)
+        if logger.powered ~= powered then
+            logger.powered = powered
+            Shelter.Refresh(i)
+        end
+    end
     inst.components.inspectable.descriptionfn = function()
         if logger.paused then return T("已暂停。") end
+        if logger.returning then
+            if inst.components.container:IsFull() then return T("祭坛已满。取出物品后蒂蒂才会工作。") end
+            return T("正在返回卸货")
+        end
         if logger:IsImmediateComplete() then return T("本轮已完成。可再次选择立即砍伐全部。") end
         if not logger.powered then return T("缺少电力。伐木祭坛需要2电力。") end
-        if inst.components.container:IsFull() then return T("祭坛已满。取出物品后火鸡才会工作。") end
+        if inst.components.container:IsFull() then return T("祭坛已满。取出物品后蒂蒂才会工作。") end
         return T("右键选择砍伐范围和自动补种设置。")
     end
     register(inst, "logging_altar", nil, 2)
@@ -470,9 +480,9 @@ local function rod()
         i:DoTaskInTime(0,refresh)
     end
     i.components.inspectable.descriptionfn=function()
-        if i.svd_ready then return T("蓄电池已完成，可以收取。","Battery ready to collect.") end
+        if i.svd_ready then return T("电池已完成，仍避雷，优先由其他空闲针接雷。","Battery ready. Still protects, but yields to free rods.") end
         local left=timer:GetTimeLeft("cell")
-        return left and string.format(T("还需 %.2f 天。","%.2f days left."),left/TUNING.TOTAL_DAY_TIME)
+        return left and string.format(T("充电还需 %.2f 天。仍避雷，优先由其他空闲针接雷。","%.2f days left. Still protects, but yields to free rods."),left/TUNING.TOTAL_DAY_TIME)
             or T("等待雷击。","Waiting for lightning.")
     end
     refresh()
@@ -524,7 +534,7 @@ return Prefab(CELL,battery),
     Prefab("svdpower_ice_maker", ice_maker, assets("ice_maker")),
     Prefab("svdpower_gold_extractor", gold_extractor, assets("gold_extractor")),
     Prefab("svdpower_logging_altar", logging_altar, {
-        Asset("ANIM", "anim/svdrail_harvest_altar.zip"), Asset("ANIM", "anim/firefighter_placement.zip"),
+        Asset("ANIM", "anim/svdpower_logging_altar.zip"), Asset("ANIM", "anim/firefighter_placement.zip"),
     }, { "svdrail_work_turkey" }),
     MakePlacer("svdpower_pole_placer", "svdpower_pole", "svdpower_pole", "idle", nil, nil, nil, nil, nil, nil, pole_preview),
     MakePlacer("svdpower_steam_placer", "svdpower_steam", "svdpower_steam", "idle", nil, nil, nil, nil, Facing.FRONT_OFFSET, nil, steam_preview),
@@ -533,5 +543,5 @@ return Prefab(CELL,battery),
     MakePlacer("svdpower_control_placer", "svdpower_control", "svdpower_control", "idle", nil, nil, nil, nil, Facing.FRONT_OFFSET, "eight", Grid.PreviewPoles),
     MakePlacer("svdpower_ice_maker_placer", "svdpower_ice_maker", "svdpower_ice_maker", "idle", nil, nil, nil, nil, Facing.FRONT_OFFSET, "eight", ice_preview),
     MakePlacer("svdpower_gold_extractor_placer", "svdpower_gold_extractor", "svdpower_gold_extractor", "idle", nil, nil, nil, nil, Facing.FRONT_RIGHT_OFFSET, "eight", Grid.PreviewPoles),
-    MakePlacer("svdpower_logging_altar_placer", "svdrail_harvest_altar", "svdrail_harvest_altar", "idle",
+    MakePlacer("svdpower_logging_altar_placer", "svdpower_logging_altar", "svdpower_logging_altar", "idle",
         nil, nil, nil, nil, nil, nil, logging_preview)

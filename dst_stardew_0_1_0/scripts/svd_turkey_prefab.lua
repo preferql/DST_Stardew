@@ -21,23 +21,12 @@ local function make_turkey(prefab, uses_gold)
     inst._svd_turkey_bound = net_bool(inst.GUID, "svdpower.turkey_bound")
     if not uses_gold then inst._svd_sample_hint = net_tinybyte(inst.GUID, "svdpower.turkey_sample_hint") end
     inst:AddTag("notraptrigger")
+    require("svd_shelter").Protect(inst)
     inst.entity:SetPristine()
     local badge = Marks.Attach(inst, uses_gold and "svd_gold_turkey_badge" or "svdpower_bolt",
-        "pig_torso", 14, -90, uses_gold and .55 or .19)
-    local previous_facing
-    local function show_badge(i, mark)
-        if not i:HasTag("svdpower_deployed") then
-            previous_facing = nil
-            return false
-        end
-        local facing = i.AnimState:GetCurrentFacing()
-        if facing == FACING_UP then return false end
-        local profile = facing == FACING_LEFT or facing == FACING_RIGHT
-        if facing ~= previous_facing then
-            mark.Follower:FollowSymbol(i.GUID, "pig_torso", profile and 38 or 14, -90, 0)
-            previous_facing = facing
-        end
-        return true, profile
+        "body", 0, -107, uses_gold and .55 or .19)
+    local function show_badge(i)
+        return i:HasTag("svdpower_deployed") and i.AnimState:GetCurrentFacing() ~= FACING_UP
     end
     if uses_gold then
         inst.SvdSetGoldMark = Marks.Status(inst, "gold", Marks.GOLD, 0, 0, .55, show_badge, badge)
@@ -57,21 +46,19 @@ local function make_turkey(prefab, uses_gold)
     inst.components.container.canbeopened = false
     inst:AddComponent("locomotor")
     inst.components.locomotor.walkspeed = 4
-    inst.AnimState:SetBank("perd")
-    inst.AnimState:SetBuild("perd")
-    inst:SetStateGraph("SGperd")
+    local live = uses_gold and "svd_goldcat" or "svd_voltcat"
+    inst:SetStateGraph("SGsvd_cat")
     inst:AddComponent("svdpower_transfer")
     local transfer = inst.components.svdpower_transfer
     local walking_mask = inst.Physics:GetCollisionMask()
     inst.SvdSetTurkeyAppearance = function(i, deployed)
-        local bank = deployed and "perd" or packed
+        local bank = deployed and live or packed
+        -- SetBank resolves the current clip before the next state starts.
+        if not deployed then i.AnimState:PlayAnimation("idle_loop", true) end
         i.AnimState:SetBank(bank)
         i.AnimState:SetBuild(bank)
-        i.AnimState:Hide("swap_hat")
-        i.AnimState:SetMultColour(deployed and not uses_gold and .87 or 1, deployed and not uses_gold and .95 or 1, 1, 1)
         i.Physics:SetCollisionMask(deployed and walking_mask or COLLISION.GROUND)
         i.sg:GoToState(deployed and "idle" or "svd_turkey_packed")
-        if deployed then i.AnimState:PlayAnimation("idle_loop", true) end
     end
     inst.components.inventoryitem:SetOnDroppedFn(function()
         transfer:ClearBindings()

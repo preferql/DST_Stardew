@@ -55,8 +55,8 @@ local function format_tasks(snapshot)
     }, two_dailies
 end
 
-local function get_scroll_lines(economy, viewer)
-    local tasks = format_tasks(get_snapshot(economy, viewer))
+local function format_scroll(snapshot)
+    local tasks = format_tasks(snapshot)
     local lines = {}
     for index = 1, 4 do
         local task = tasks[index]
@@ -73,4 +73,8 @@ local function get_scroll_lines(economy, viewer)
     return lines
 end
 
-return { GetSnapshot = get_snapshot, FormatTasks = format_tasks, GetScrollLines = get_scroll_lines }
+local function get_scroll_lines(economy, viewer)
+    return format_scroll(get_snapshot(economy, viewer))
+end
+
+return { GetSnapshot = get_snapshot, FormatTasks = format_tasks, FormatScroll = format_scroll, GetScrollLines = get_scroll_lines }

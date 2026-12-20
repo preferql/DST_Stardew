@@ -7,6 +7,7 @@ local ordered_recipes = {
     "svd_shipping_bin_advanced",
     "svd_wanderer_stall",
     "svd_farm_basic",
+    "svdf_keg","svd_sprinkler1","svd_sprinkler2","svd_sprinkler3",
     "svd_farm",
     "svd_meatrack_build",
     "svdrail_harvest_altar",
